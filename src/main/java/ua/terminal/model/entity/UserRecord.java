@@ -1,4 +1,13 @@
 package ua.terminal.model.entity;
 
-public class UserRecord {
-}
+import ua.terminal.model.enums.Role;
+
+import java.time.Instant;
+
+public record UserRecord (
+        Long id,
+        Long telegramId,
+        String username,
+        Role role,
+        Instant createdAt
+) {}
