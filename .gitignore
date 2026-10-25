@@ -12,7 +12,8 @@ target/
 *.iws
 *.iml
 *.ipr
-*.idea
+.idea/
+out/
 
 ### Eclipse ###
 .apt_generated
@@ -38,3 +39,6 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Files with secrets and environment variables ###
+.env
