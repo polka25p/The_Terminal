@@ -42,3 +42,4 @@ build/
 
 ### Files with secrets and environment variables ###
 .env
+.DS_Store
