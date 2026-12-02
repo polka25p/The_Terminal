@@ -6,6 +6,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 
+/**
+ * Manages the application's PostgreSQL connection pool using HikariCP.
+ */
 public final class DatabaseConfig {
 
     private static final HikariDataSource DATA_SOURCE;
@@ -29,6 +32,12 @@ public final class DatabaseConfig {
     private DatabaseConfig() {
     }
 
+    /**
+     * Acquires an active database connection from the pool.
+     *
+     * @return a pooled JDBC {@link Connection}
+     * @throws SQLException if a database access error occurs or the connection timeout is exceeded
+     */
     public static Connection getConnection() throws SQLException {
         return DATA_SOURCE.getConnection();
     }
