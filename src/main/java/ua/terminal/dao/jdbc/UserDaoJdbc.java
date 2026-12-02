@@ -9,6 +9,9 @@ import java.sql.*;
 import java.time.Instant;
 import java.util.Optional;
 
+/**
+ * JDBC implementation of {@link UserDao} for managing user persistence in PostgreSQL.
+ */
 public class UserDaoJdbc implements UserDao {
     private static final String UPSERT_SQL = """
             INSERT INTO users (telegram_id, username, role, created_at)
@@ -24,6 +27,14 @@ public class UserDaoJdbc implements UserDao {
             WHERE telegram_id = ?
             """;
 
+    /**
+     * Inserts a new user or updates the username of an existing user on {@code telegram_id} conflict.
+     *
+     * @param user the user entity to persist; defaults {@code createdAt} to current time and {@code role} to {@link Role#USER} if {@code null}
+     * @return the persisted {@link UserRecord} with database-assigned fields
+     * @throws IllegalStateException if the database fails to return the persisted row
+     * @throws RuntimeException      if a database access error occurs
+     */
     @Override
     public UserRecord save(UserRecord user) {
         Instant createdAt = user.createdAt() != null ? user.createdAt() : Instant.now();
@@ -48,6 +59,13 @@ public class UserDaoJdbc implements UserDao {
         }
     }
 
+    /**
+     * Queries the {@code users} table for a record matching the specified Telegram ID.
+     *
+     * @param telegramId the unique Telegram user identifier
+     * @return an {@link Optional} containing the mapped {@link UserRecord}, or empty if not found
+     * @throws RuntimeException if a database access error occurs
+     */
     @Override
     public Optional<UserRecord> findByTelegramId(Long telegramId) {
         try (Connection conn = DatabaseConfig.getConnection();
@@ -62,6 +80,13 @@ public class UserDaoJdbc implements UserDao {
         }
     }
 
+    /**
+     * Maps the current row of a {@link ResultSet} into a {@link UserRecord}.
+     *
+     * @param rs the active result set positioned at a valid user row
+     * @return the constructed {@link UserRecord}
+     * @throws SQLException if a column access error occurs
+     */
     private UserRecord mapRow(ResultSet rs) throws SQLException {
         return new UserRecord(
                 rs.getLong("id"),
