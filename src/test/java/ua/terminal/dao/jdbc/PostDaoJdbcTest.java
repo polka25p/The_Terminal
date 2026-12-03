@@ -1,12 +1,12 @@
-package ua.terminal.dao;
+package ua.terminal.dao.jdbc;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import ua.terminal.config.DatabaseConfig;
-import ua.terminal.dao.jdbc.PostDaoJdbc;
-import ua.terminal.dao.jdbc.UserDaoJdbc;
+import ua.terminal.dao.PostDao;
+import ua.terminal.dao.UserDao;
 import ua.terminal.model.entity.PostRecord;
 import ua.terminal.model.entity.UserRecord;
 import ua.terminal.model.enums.PostCategory;
