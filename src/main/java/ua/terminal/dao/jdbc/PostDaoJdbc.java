@@ -12,6 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+/**
+ * JDBC implementation of {@link PostDao} for managing post persistence in PostgreSQL.
+ */
 public class PostDaoJdbc implements PostDao {
     private static final String INSERT_SQL = """
             INSERT INTO posts (author_id, category, title, content, source_url, status, created_at)
@@ -44,6 +47,14 @@ public class PostDaoJdbc implements PostDao {
             WHERE id = ?
             """;
 
+    /**
+     * Inserts a new post into the {@code posts} table and returns the persisted record.
+     *
+     * @param post the post entity to persist; defaults {@code createdAt} to current time and {@code status} to {@link PostStatus#PENDING} if {@code null}
+     * @return the persisted {@link PostRecord} with database-assigned fields
+     * @throws IllegalStateException if the database fails to return the persisted row
+     * @throws RuntimeException      if a database access error occurs
+     */
     @Override
     public PostRecord save(PostRecord post) {
         Instant createdAt = post.createdAt() != null ? post.createdAt() : Instant.now();
@@ -71,6 +82,13 @@ public class PostDaoJdbc implements PostDao {
         }
     }
 
+    /**
+     * Queries the {@code posts} table for a record matching the specified post ID.
+     *
+     * @param id the unique post identifier
+     * @return an {@link Optional} containing the mapped {@link PostRecord}, or empty if not found
+     * @throws RuntimeException if a database access error occurs
+     */
     @Override
     public Optional<PostRecord> findById(Long id) {
         try (Connection conn = DatabaseConfig.getConnection();
@@ -85,6 +103,13 @@ public class PostDaoJdbc implements PostDao {
         }
     }
 
+    /**
+     * Queries the {@code posts} table for all records matching the given status, ordered by {@code created_at} ascending.
+     *
+     * @param status the {@link PostStatus} to filter posts by
+     * @return a list of mapped {@link PostRecord} entries, or an empty list if none match
+     * @throws RuntimeException if a database access error occurs
+     */
     @Override
     public List<PostRecord> findByStatus(PostStatus status) {
         List<PostRecord> posts = new ArrayList<>();
@@ -103,6 +128,16 @@ public class PostDaoJdbc implements PostDao {
         }
     }
 
+    /**
+     * Approves a pending post within an explicit database transaction, setting its status to {@link PostStatus#APPROVED},
+     * storing the Telegram message ID, and recording the current timestamp as {@code published_at}.
+     * Rolls back the transaction if no pending row matches or if an error occurs.
+     *
+     * @param postId            the unique identifier of the post to approve
+     * @param telegramMessageId the Telegram message identifier assigned upon publication
+     * @return {@code true} if exactly one pending post was updated and committed, {@code false} otherwise
+     * @throws RuntimeException if a database or transaction error occurs
+     */
     @Override
     public boolean approveAndPublish(Long postId, Long telegramMessageId) {
         try (Connection conn = DatabaseConfig.getConnection()) {
@@ -134,6 +169,14 @@ public class PostDaoJdbc implements PostDao {
         }
     }
 
+    /**
+     * Updates the {@code status} column of the specified post in the {@code posts} table.
+     *
+     * @param postId    the unique identifier of the post to update
+     * @param newStatus the new {@link PostStatus} to set
+     * @return {@code true} if exactly one post record was updated, {@code false} otherwise
+     * @throws RuntimeException if a database access error occurs
+     */
     @Override
     public boolean updateStatus(Long postId, PostStatus newStatus) {
         try (Connection conn = DatabaseConfig.getConnection();
@@ -147,6 +190,13 @@ public class PostDaoJdbc implements PostDao {
         }
     }
 
+    /**
+     * Maps the current row of a {@link ResultSet} into a {@link PostRecord}.
+     *
+     * @param rs the active result set positioned at a valid post row
+     * @return the constructed {@link PostRecord}
+     * @throws SQLException if a column access error occurs
+     */
     private PostRecord mapRow(ResultSet rs) throws SQLException {
         Timestamp createdAtTs = rs.getTimestamp("created_at");
         Timestamp publishedAtTs = rs.getTimestamp("published_at");
