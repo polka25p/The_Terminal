@@ -23,9 +23,19 @@ import ua.terminal.service.UserService;
 import java.sql.Connection;
 import java.sql.SQLException;
 
+/**
+ * Application entry point for The Terminal Telegram bot backend.
+ * Validates runtime configuration and database connectivity, wires DAO, service, and presentation layers,
+ * registers a JVM shutdown hook for the connection pool, and launches the long-polling Telegram bot.
+ */
 public class Main {
     private static final Logger log = LoggerFactory.getLogger(Main.class);
 
+    /**
+     * Bootstraps and starts The Terminal bot application.
+     *
+     * @param args command-line arguments (unused)
+     */
     public static void main(String[] args) {
         log.info("Starting The Terminal backend...");
 
@@ -75,12 +85,22 @@ public class Main {
         }
     }
 
+    /**
+     * Validates that required application configuration properties (such as {@code BOT_TOKEN}) are present.
+     *
+     * @throws IllegalStateException if {@code BOT_TOKEN} is missing or blank
+     */
     private static void validateConfig() {
         if (AppConfig.getBotToken() == null || AppConfig.getBotToken().isBlank()) {
             throw new IllegalStateException("BOT_TOKEN is missing! Set it in .env or environment variables.");
         }
     }
 
+    /**
+     * Verifies that a connection to the PostgreSQL database can be obtained from {@link DatabaseConfig}.
+     *
+     * @throws IllegalStateException if establishing a database connection fails
+     */
     private static void verifyDatabaseConnection() {
         try (Connection conn = DatabaseConfig.getConnection()) {
             log.info("Successfully connected to PostgreSQL database.");
