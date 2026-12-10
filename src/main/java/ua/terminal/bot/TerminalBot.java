@@ -4,153 +4,137 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
-import org.telegram.telegrambots.meta.api.methods.BotApiMethod;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboard;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
-import ua.terminal.config.AppConfig;
-
-import java.io.Serializable;
 
 /**
  * Main Telegram long-polling bot implementation that delegates incoming updates to an
- * {@link UpdateRouter} and provides helper methods for sending, editing, and acknowledging Telegram messages.
+ * {@link UpdateRouter} and implements {@link MessageSender} for outbound Telegram API calls.
  */
-public class TerminalBot extends TelegramLongPollingBot {
+public class TerminalBot extends TelegramLongPollingBot implements MessageSender {
     private static final Logger log = LoggerFactory.getLogger(TerminalBot.class);
 
-    private UpdateRouter updateRouter;
+    private final String botUsername;
+    private final UpdateRouter updateRouter;
 
     /**
-     * Initializes the bot using the Telegram bot token configured in {@link AppConfig}.
-     */
-    public TerminalBot() {
-        super(AppConfig.getBotToken());
-    }
-
-    /**
-     * Sets the {@link UpdateRouter} responsible for dispatching incoming Telegram updates.
+     * Creates a new {@code TerminalBot} with injected credentials and update router.
      *
-     * @param updateRouter the router instance to delegate updates to
+     * @param botToken     the Telegram Bot API authentication token
+     * @param botUsername  the registered Telegram bot username
+     * @param updateRouter the router handling incoming Telegram {@link Update} events
      */
-    public void setUpdateRouter(UpdateRouter updateRouter) {
+    public TerminalBot(String botToken, String botUsername, UpdateRouter updateRouter) {
+        super(botToken);
+        this.botUsername = botUsername;
         this.updateRouter = updateRouter;
     }
 
     /**
-     * Returns the bot username configured in {@link AppConfig}.
+     * Returns the configured Telegram bot username.
      *
-     * @return the registered Telegram bot username
+     * @return the registered bot username
      */
     @Override
     public String getBotUsername() {
-        return AppConfig.getBotUsername();
+        return botUsername;
     }
 
     /**
-     * Receives an incoming Telegram {@link Update} and forwards it to the configured {@link UpdateRouter}, if set.
+     * Forwards an incoming Telegram {@link Update} to the configured {@link UpdateRouter}.
      *
      * @param update the incoming update from Telegram
      */
     @Override
     public void onUpdateReceived(Update update) {
-        if (updateRouter != null) {
-            updateRouter.route(update);
-        }
+        updateRouter.route(update);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Long sendHtmlMessage(Long chatId, String htmlText) {
+        return sendHtmlMessage(String.valueOf(chatId), htmlText, null);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public Long sendHtmlMessage(Long chatId, String htmlText, ReplyKeyboard keyboard) {
+        return sendHtmlMessage(String.valueOf(chatId), htmlText, keyboard);
     }
 
     /**
-     * Sends an HTML-formatted message with web page previews disabled and an optional keyboard.
+     * {@inheritDoc}
      *
-     * @param chatId   the target Telegram chat ID or channel username
-     * @param htmlText the HTML-formatted message content
-     * @param keyboard an optional {@link ReplyKeyboard} to attach, or {@code null} for no keyboard
-     * @return the sent {@link Message} returned by the Telegram Bot API
-     * @throws TelegramApiException if sending the message fails
+     * @throws RuntimeException if the Telegram Bot API rejects or fails to deliver the message
      */
-    public Message sendHtmlMessage(String chatId, String htmlText, ReplyKeyboard keyboard) throws TelegramApiException {
-        SendMessage message = new SendMessage();
-        message.setChatId(chatId);
-        message.setText(htmlText);
-        message.setParseMode("HTML");
-        message.disableWebPagePreview();
-        if (keyboard != null) {
-            message.setReplyMarkup(keyboard);
-        }
-        return execute(message);
-    }
-
-    /**
-     * Sends an HTML-formatted message to the specified numeric chat ID, logging any {@link TelegramApiException}
-     * instead of propagating it.
-     *
-     * @param chatId   the target numeric Telegram chat ID
-     * @param htmlText the HTML-formatted message content
-     * @param keyboard an optional {@link ReplyKeyboard} to attach, or {@code null} for no keyboard
-     */
-    public void sendHtmlMessageSafe(Long chatId, String htmlText, ReplyKeyboard keyboard) {
+    @Override
+    public Long sendHtmlMessage(String chatIdOrUsername, String htmlText, ReplyKeyboard keyboard) {
+        SendMessage msg = SendMessage.builder()
+                .chatId(chatIdOrUsername)
+                .text(htmlText)
+                .parseMode("HTML")
+                .disableWebPagePreview(true)
+                .replyMarkup(keyboard)
+                .build();
         try {
-            sendHtmlMessage(String.valueOf(chatId), htmlText, keyboard);
+            Message sent = execute(msg);
+            return Long.valueOf(sent.getMessageId());
         } catch (TelegramApiException e) {
-            log.error("Failed to send message to chatId={}", chatId, e);
+            throw new RuntimeException("Failed to send Telegram message to chatId=" + chatIdOrUsername, e);
         }
     }
 
-    /**
-     * Edits an existing message with new HTML-formatted text and web page previews disabled,
-     * logging any {@link TelegramApiException} instead of propagating it.
-     *
-     * @param chatId      the numeric Telegram chat ID containing the message
-     * @param messageId   the identifier of the message to edit
-     * @param newHtmlText the replacement HTML-formatted text
-     */
-    public void editHtmlMessageSafe(Long chatId, Integer messageId, String newHtmlText) {
-        EditMessageText edit = new EditMessageText();
-        edit.setChatId(String.valueOf(chatId));
-        edit.setMessageId(messageId);
-        edit.setText(newHtmlText);
-        edit.setParseMode("HTML");
-        edit.disableWebPagePreview();
+    /** {@inheritDoc} */
+    @Override
+    public void editHtmlMessage(Long chatId, Integer messageId, String htmlText, InlineKeyboardMarkup keyboard) {
+        EditMessageText edit = EditMessageText.builder()
+                .chatId(String.valueOf(chatId))
+                .messageId(messageId)
+                .text(htmlText)
+                .parseMode("HTML")
+                .disableWebPagePreview(true)
+                .replyMarkup(keyboard)
+                .build();
         try {
             execute(edit);
         } catch (TelegramApiException e) {
-            log.error("Failed to edit messageId={} in chatId={}", messageId, chatId, e);
+            log.warn("Could not edit message id={} in chatId={}: {}", messageId, chatId, e.getMessage());
         }
     }
 
-    /**
-     * Acknowledges an incoming callback query with an optional notification text,
-     * logging any {@link TelegramApiException} instead of propagating it.
-     *
-     * @param callbackQueryId the unique identifier of the callback query to answer
-     * @param text            optional notification text shown to the user; omitted if {@code null} or blank
-     */
-    public void answerCallbackSafe(String callbackQueryId, String text) {
-        AnswerCallbackQuery answer = new AnswerCallbackQuery();
-        answer.setCallbackQueryId(callbackQueryId);
-        if (text != null && !text.isBlank()) {
-            answer.setText(text);
+    /** {@inheritDoc} */
+    @Override
+    public void editMessageReplyMarkup(String chatIdOrUsername, Integer messageId, InlineKeyboardMarkup keyboard) {
+        EditMessageReplyMarkup edit = EditMessageReplyMarkup.builder()
+                .chatId(chatIdOrUsername)
+                .messageId(messageId)
+                .replyMarkup(keyboard)
+                .build();
+        try {
+            execute(edit);
+        } catch (TelegramApiException e) {
+            log.warn("Could not update reply markup for message id={}: {}", messageId, e.getMessage());
         }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void answerCallback(String callbackQueryId, String text, boolean showAlert) {
+        AnswerCallbackQuery answer = AnswerCallbackQuery.builder()
+                .callbackQueryId(callbackQueryId)
+                .text(text)
+                .showAlert(showAlert)
+                .build();
         try {
             execute(answer);
         } catch (TelegramApiException e) {
-            log.error("Failed to answer callbackQueryId={}", callbackQueryId, e);
+            log.warn("Failed to answer callbackQueryId={}: {}", callbackQueryId, e.getMessage());
         }
-    }
-
-    /**
-     * Executes an arbitrary Telegram {@link BotApiMethod}.
-     *
-     * @param <T>      the serializable return type of the API method
-     * @param <Method> the concrete {@link BotApiMethod} type
-     * @param method   the Telegram Bot API method to execute
-     * @return the API response returned by Telegram
-     * @throws TelegramApiException if executing the API method fails
-     */
-    public <T extends Serializable, Method extends BotApiMethod<T>> T executeMethod(Method method) throws TelegramApiException {
-        return execute(method);
     }
 }
