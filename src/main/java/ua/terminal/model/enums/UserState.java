@@ -8,6 +8,9 @@ public enum UserState {
     /** Default idle state when no active draft creation workflow is in progress. */
     IDLE,
 
+    /** Waiting for the user to enter a custom display name for their author profile. */
+    AWAITING_DISPLAY_NAME,
+
     /** Waiting for the user to select a post category. */
     AWAITING_CATEGORY,
 

@@ -19,6 +19,26 @@ public record PostDraft (
         String content,
         String sourceUrl
 ) {
+    /**
+     * Creates an empty {@link PostDraft} initialized only with the author's Telegram ID.
+     *
+     * @param authorTelegramId unique Telegram identifier of the author
+     * @return a new empty {@link PostDraft}
+     */
+    public static PostDraft empty(Long authorTelegramId) {
+        return new PostDraft(authorTelegramId, null, null, null, null);
+    }
+
+    /**
+     * Checks whether all required fields ({@code category}, {@code title}, and {@code content}) are populated.
+     *
+     * @return {@code true} if the draft is ready for submission, {@code false} otherwise
+     */
+    public boolean isComplete() {
+        return category != null
+                && title != null && !title.isBlank()
+                && content != null && !content.isBlank();
+    }
 
     /**
      * Creates a copy of this draft with an updated category.

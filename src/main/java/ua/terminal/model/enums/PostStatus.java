@@ -5,11 +5,11 @@ package ua.terminal.model.enums;
  */
 public enum PostStatus {
 
-    /** In-memory draft currently being authored by the user. */
-    DRAFT,
-
     /** Submitted publication awaiting review by an administrator. */
     PENDING,
+
+    /** Publication claimed by a moderator and currently being broadcast to the channel. */
+    PUBLISHING,
 
     /** Approved publication successfully broadcast to the public channel. */
     APPROVED,
