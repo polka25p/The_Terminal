@@ -40,6 +40,11 @@ public final class DatabaseConfig {
     private DatabaseConfig() {
     }
 
+    /**
+     * Returns the shared HikariCP {@link DataSource} for dependency injection into DAO components.
+     *
+     * @return the configured pooled {@link DataSource}
+     */
     public static DataSource getDataSource() {
         return DATA_SOURCE;
     }
@@ -54,6 +59,9 @@ public final class DatabaseConfig {
         return DATA_SOURCE.getConnection();
     }
 
+    /**
+     * Gracefully shuts down the HikariCP connection pool if it is still open.
+     */
     public static void closePool() {
         if (DATA_SOURCE != null && !DATA_SOURCE.isClosed()) {
             DATA_SOURCE.close();
