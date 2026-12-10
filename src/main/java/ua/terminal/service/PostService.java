@@ -36,27 +36,20 @@ public class PostService {
      *
      * @param draft the post draft submitted by a user
      * @return the persisted {@link PostRecord} populated with its generated ID and timestamps
-     * @throws IllegalStateException if no registered user exists for {@link PostDraft#authorTelegramId()}
+     * @throws IllegalArgumentException if {@code draft} is {@code null} or incomplete
+     * @throws IllegalStateException    if no registered user exists for {@link PostDraft#authorTelegramId()}
      */
     public PostRecord submitDraft(PostDraft draft) {
+        if (draft == null || !draft.isComplete()) {
+            throw new IllegalArgumentException("Draft is incomplete and cannot be submitted");
+        }
+
         UserRecord author = userDao.findByTelegramId(draft.authorTelegramId())
                 .orElseThrow(() -> new IllegalStateException(
                         "Author not found in database for telegramId=" + draft.authorTelegramId()
                 ));
 
-        PostRecord newPost = new PostRecord(
-                null,
-                author.id(),
-                draft.category(),
-                draft.title(),
-                draft.content(),
-                draft.sourceUrl(),
-                PostStatus.PENDING,
-                null,
-                Instant.now(),
-                null
-        );
-
+        PostRecord newPost = PostRecord.newPending(author.id(), draft, Instant.now());
         return postDao.save(newPost);
     }
 
@@ -77,5 +70,31 @@ public class PostService {
      */
     public List<PostRecord> getPendingPosts() {
         return postDao.findByStatus(PostStatus.PENDING);
+    }
+
+    /**
+     * Retrieves a paginated list of posts submitted by the user with the given Telegram ID.
+     *
+     * @param telegramId the author's unique Telegram user ID
+     * @param limit      maximum number of posts to return
+     * @param offset     number of posts to skip for pagination
+     * @return a list of the user's {@link PostRecord} entries, or an empty list if the user is not found or has no posts
+     */
+    public List<PostRecord> getUserPosts(Long telegramId, int limit, int offset) {
+        return userDao.findByTelegramId(telegramId)
+                .map(user -> postDao.findByAuthorId(user.id(), limit, offset))
+                .orElse(List.of());
+    }
+
+    /**
+     * Counts the total number of posts submitted by the user with the given Telegram ID.
+     *
+     * @param telegramId the author's unique Telegram user ID
+     * @return total post count for the user, or {@code 0} if the user is not found
+     */
+    public int countUserPosts(Long telegramId) {
+        return userDao.findByTelegramId(telegramId)
+                .map(user -> postDao.countByAuthorId(user.id()))
+                .orElse(0);
     }
 }

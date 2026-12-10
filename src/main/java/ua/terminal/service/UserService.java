@@ -5,22 +5,36 @@ import ua.terminal.dao.UserDao;
 import ua.terminal.model.entity.UserRecord;
 import ua.terminal.model.enums.Role;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Service managing user registration, lookup, and administrator role checks.
+ * Service managing user registration, lookup, display names, bans, and administrator role checks.
  */
 public class UserService {
     private final UserDao userDao;
+    private final Long configuredAdminId;
 
     /**
-     * Creates a new {@code UserService} backed by the given {@link UserDao}.
+     * Creates a new {@code UserService} backed by the given {@link UserDao} and the default
+     * administrator Telegram ID from {@link AppConfig}.
      *
      * @param userDao the DAO used for user persistence operations
      */
     public UserService(UserDao userDao) {
+        this(userDao, AppConfig.getAdminTelegramId());
+    }
+
+    /**
+     * Creates a new {@code UserService} with an explicit administrator Telegram ID for dependency injection.
+     *
+     * @param userDao           the DAO used for user persistence operations
+     * @param configuredAdminId the Telegram user ID granted administrator privileges, or {@code null}/{@code 0L} if none
+     */
+    public UserService(UserDao userDao, Long configuredAdminId) {
         this.userDao = userDao;
+        this.configuredAdminId = configuredAdminId;
     }
 
     /**
@@ -43,11 +57,27 @@ public class UserService {
                 existingUser.map(UserRecord::id).orElse(null),
                 telegramId,
                 username,
+                existingUser.map(UserRecord::displayName).orElse(null),
                 role,
+                existingUser.map(UserRecord::bannedUntil).orElse(null),
+                existingUser.map(UserRecord::banReason).orElse(null),
                 existingUser.map(UserRecord::createdAt).orElse(Instant.now())
         );
 
         return userDao.save(userToSave);
+    }
+
+    /**
+     * Updates or clears the custom author display name for the user with the given Telegram ID.
+     * Blank or {@code null} values reset the display name to {@code null}.
+     *
+     * @param telegramId  the unique Telegram user ID
+     * @param displayName the new display name, or {@code null}/blank to clear it
+     * @return {@code true} if the user's display name was updated, {@code false} otherwise
+     */
+    public boolean updateDisplayName(Long telegramId, String displayName) {
+        String normalized = (displayName == null || displayName.isBlank()) ? null : displayName.trim();
+        return userDao.updateDisplayName(telegramId, normalized);
     }
 
     /**
@@ -61,8 +91,31 @@ public class UserService {
     }
 
     /**
+     * Finds a registered user by their internal database ID.
+     *
+     * @param id the internal database primary key of the user
+     * @return an {@link Optional} containing the matching {@link UserRecord}, or empty if not found
+     */
+    public Optional<UserRecord> findById(Long id) {
+        return userDao.findById(id);
+    }
+
+    /**
+     * Bans the specified user for the given duration starting from the current instant.
+     *
+     * @param userId   the internal database ID of the user to ban
+     * @param duration length of the ban from now
+     * @param reason   human-readable reason for the ban
+     * @return {@code true} if the ban was recorded, {@code false} otherwise
+     */
+    public boolean banUser(Long userId, Duration duration, String reason) {
+        Instant bannedUntil = Instant.now().plus(duration);
+        return userDao.banUser(userId, bannedUntil, reason);
+    }
+
+    /**
      * Determines whether the specified Telegram user has administrator privileges,
-     * either via {@link AppConfig#getAdminTelegramId()} or by holding {@link Role#ADMIN} in the database.
+     * either matching {@code configuredAdminId} or by holding {@link Role#ADMIN} in the database.
      *
      * @param telegramId the unique Telegram user ID to check
      * @return {@code true} if the user is an administrator, {@code false} otherwise
@@ -77,13 +130,12 @@ public class UserService {
     }
 
     /**
-     * Checks whether the given Telegram ID matches the administrator ID configured in {@link AppConfig}.
+     * Checks whether the given Telegram ID matches the configured administrator ID.
      *
      * @param telegramId the Telegram user ID to compare
      * @return {@code true} if a non-zero admin ID is configured and equals {@code telegramId}, {@code false} otherwise
      */
     private boolean isConfiguredAdmin(Long telegramId) {
-        Long adminId = AppConfig.getAdminTelegramId();
-        return adminId != null && adminId != 0L && adminId.equals(telegramId);
+        return configuredAdminId != null && configuredAdminId != 0L && configuredAdminId.equals(telegramId);
     }
 }

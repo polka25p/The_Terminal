@@ -40,9 +40,9 @@ public class ModerationService {
     }
 
     /**
-     * Approves a {@link PostStatus#PENDING} post, publishes it via the provided {@link ChannelPublisher},
-     * and persists the approval along with the resulting Telegram message ID.
-     * If the post is not pending or publication fails, the database record is left unchanged.
+     * Locks a {@link PostStatus#PENDING} post in {@link PostStatus#PUBLISHING}, publishes it via the provided
+     * {@link ChannelPublisher}, and persists the approval along with the resulting Telegram message ID.
+     * If publication fails, the post status is rolled back to {@link PostStatus#PENDING}.
      *
      * @param postId    the unique identifier of the post to approve and publish
      * @param publisher callback used to deliver the post to the Telegram channel
@@ -50,11 +50,13 @@ public class ModerationService {
      * @throws IllegalArgumentException if no post exists with the specified {@code postId}
      */
     public boolean approveAndPublish(Long postId, ChannelPublisher publisher) {
-        PostRecord post = postDao.findById(postId)
-                .orElseThrow(() -> new IllegalArgumentException("Post not found with id=" + postId));
+        PostRecord post = findPendingPostOrThrow(postId);
+        if (post == null) {
+            return false;
+        }
 
-        if (post.status() != PostStatus.PENDING) {
-            log.warn("Cannot approve post id={}: current status is {}", postId, post.status());
+        if (!postDao.tryLockForPublishing(postId)) {
+            log.warn("Post id={} is already being published or moderated.", postId);
             return false;
         }
 
@@ -62,7 +64,8 @@ public class ModerationService {
         try {
             telegramMessageId = publisher.publishToChannel(post);
         } catch (Exception e) {
-            log.error("Failed to publish post id={} to Telegram channel. Database left untouched.", postId, e);
+            log.error("Failed to publish post id={} to Telegram. Rolling back status to PENDING.", postId, e);
+            postDao.updateStatus(postId, PostStatus.PENDING);
             return false;
         }
 
@@ -70,31 +73,59 @@ public class ModerationService {
         if (committed) {
             log.info("Post id={} approved and published with messageId={}", postId, telegramMessageId);
         } else {
-            log.warn("Database update failed or post id={} was already moderated.", postId);
+            log.error("Post id={} published to Telegram (msgId={}), but DB update failed!", postId, telegramMessageId);
         }
         return committed;
     }
 
     /**
-     * Rejects a {@link PostStatus#PENDING} post by updating its status to {@link PostStatus#REJECTED}.
+     * Rejects a {@link PostStatus#PENDING} post without specifying a rejection reason.
      *
      * @param postId the unique identifier of the post to reject
      * @return {@code true} if the post was pending and successfully marked rejected, {@code false} otherwise
      * @throws IllegalArgumentException if no post exists with the specified {@code postId}
      */
     public boolean rejectPost(Long postId) {
+        return rejectPost(postId, null);
+    }
+
+    /**
+     * Rejects a {@link PostStatus#PENDING} post by updating its status to {@link PostStatus#REJECTED}
+     * and storing the given rejection reason.
+     *
+     * @param postId          the unique identifier of the post to reject
+     * @param rejectionReason optional human-readable reason explaining the rejection
+     * @return {@code true} if the post was pending and successfully marked rejected, {@code false} otherwise
+     * @throws IllegalArgumentException if no post exists with the specified {@code postId}
+     */
+    public boolean rejectPost(Long postId, String rejectionReason) {
+        PostRecord post = findPendingPostOrThrow(postId);
+        if (post == null) {
+            return false;
+        }
+
+        boolean updated = postDao.rejectPost(postId, rejectionReason);
+        if (updated) {
+            log.info("Post id={} rejected. Reason={}", postId, rejectionReason);
+        }
+        return updated;
+    }
+
+    /**
+     * Loads a post by ID and verifies it is currently {@link PostStatus#PENDING}.
+     *
+     * @param postId the unique identifier of the post to load
+     * @return the matching {@link PostRecord} if pending, or {@code null} if it is in another status
+     * @throws IllegalArgumentException if no post exists with the specified {@code postId}
+     */
+    private PostRecord findPendingPostOrThrow(Long postId) {
         PostRecord post = postDao.findById(postId)
                 .orElseThrow(() -> new IllegalArgumentException("Post not found with id=" + postId));
 
         if (post.status() != PostStatus.PENDING) {
-            log.warn("Cannot reject post id={}: current status is {}", postId, post.status());
-            return false;
+            log.warn("Cannot moderate post id={}: current status is {}", postId, post.status());
+            return null;
         }
-
-        boolean updated = postDao.updateStatus(postId, PostStatus.REJECTED);
-        if (updated) {
-            log.info("Post id={} has been rejected.", postId);
-        }
-        return updated;
+        return post;
     }
 }
