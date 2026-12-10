@@ -2,6 +2,7 @@ package ua.terminal.dao;
 
 import ua.terminal.model.entity.UserRecord;
 
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -24,4 +25,31 @@ public interface UserDao {
      * @return an {@link Optional} containing the matching {@link UserRecord}, or empty if no user exists
      */
     Optional<UserRecord> findByTelegramId(Long telegramId);
+
+    /**
+     * Retrieves a user by their internal database primary key.
+     *
+     * @param id the internal database user ID
+     * @return an {@link Optional} containing the matching {@link UserRecord}, or empty if no user exists
+     */
+    Optional<UserRecord> findById(Long id);
+
+    /**
+     * Updates or clears the custom display name for the user identified by their Telegram ID.
+     *
+     * @param telegramId  the unique Telegram user ID
+     * @param displayName the new display name, or {@code null} to clear it
+     * @return {@code true} if a matching user record was updated, {@code false} otherwise
+     */
+    boolean updateDisplayName(Long telegramId, String displayName);
+
+    /**
+     * Records a ban expiration timestamp and reason for the specified user.
+     *
+     * @param userId      the internal database user ID
+     * @param bannedUntil timestamp until which the user is banned, or {@code null} to lift the ban
+     * @param banReason   optional human-readable reason for the ban
+     * @return {@code true} if a matching user record was updated, {@code false} otherwise
+     */
+    boolean banUser(Long userId, Instant bannedUntil, String banReason);
 }

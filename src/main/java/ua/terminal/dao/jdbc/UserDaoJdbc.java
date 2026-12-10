@@ -14,19 +14,26 @@ import java.util.Optional;
  * JDBC implementation of {@link UserDao} for managing user persistence in PostgreSQL.
  */
 public class UserDaoJdbc implements UserDao {
-    private static final String UPSERT_SQL = """
-            INSERT INTO users (telegram_id, username, role, created_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT (telegram_id) DO UPDATE
-            SET username = EXCLUDED.username
-            RETURNING id, telegram_id, username, role, created_at
-            """;
+    private static final String USER_COLUMNS =
+            "id, telegram_id, username, display_name, role, banned_until, ban_reason, created_at";
 
-    private static final String FIND_BY_TELEGRAM_ID_SQL = """
-            SELECT id, telegram_id, username, role, created_at
-            FROM users
-            WHERE telegram_id = ?
-            """;
+    private static final String UPSERT_SQL =
+            "INSERT INTO users (telegram_id, username, display_name, role, banned_until, ban_reason, created_at) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    + "ON CONFLICT (telegram_id) DO UPDATE SET username = EXCLUDED.username "
+                    + "RETURNING " + USER_COLUMNS;
+
+    private static final String FIND_BY_TELEGRAM_ID_SQL =
+            "SELECT " + USER_COLUMNS + " FROM users WHERE telegram_id = ?";
+
+    private static final String FIND_BY_ID_SQL =
+            "SELECT " + USER_COLUMNS + " FROM users WHERE id = ?";
+
+    private static final String UPDATE_DISPLAY_NAME_SQL =
+            "UPDATE users SET display_name = ? WHERE telegram_id = ?";
+
+    private static final String BAN_USER_SQL =
+            "UPDATE users SET banned_until = ?, ban_reason = ? WHERE id = ?";
 
     private final DataSource dataSource;
 
@@ -64,8 +71,11 @@ public class UserDaoJdbc implements UserDao {
 
             stmt.setLong(1, user.telegramId());
             stmt.setString(2, user.username());
-            stmt.setString(3, role.name());
-            stmt.setTimestamp(4, Timestamp.from(createdAt));
+            stmt.setString(3, user.displayName());
+            stmt.setString(4, role.name());
+            stmt.setTimestamp(5, user.bannedUntil() != null ? Timestamp.from(user.bannedUntil()) : null);
+            stmt.setString(6, user.banReason());
+            stmt.setTimestamp(7, Timestamp.from(createdAt));
 
             try (ResultSet rs = stmt.executeQuery()) {
                 if (rs.next()) {
@@ -100,6 +110,71 @@ public class UserDaoJdbc implements UserDao {
     }
 
     /**
+     * Queries the {@code users} table for a record matching the specified internal database ID.
+     *
+     * @param id the internal database user identifier
+     * @return an {@link Optional} containing the mapped {@link UserRecord}, or empty if not found
+     * @throws RuntimeException if a database access error occurs
+     */
+    @Override
+    public Optional<UserRecord> findById(Long id) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(FIND_BY_ID_SQL)) {
+
+            stmt.setLong(1, id);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Error finding user by id=" + id, e);
+        }
+    }
+
+    /**
+     * Updates the {@code display_name} column for the user matching the specified Telegram ID.
+     *
+     * @param telegramId  the unique Telegram user identifier
+     * @param displayName the new display name, or {@code null} to clear it
+     * @return {@code true} if exactly one user record was updated, {@code false} otherwise
+     * @throws RuntimeException if a database access error occurs
+     */
+    @Override
+    public boolean updateDisplayName(Long telegramId, String displayName) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(UPDATE_DISPLAY_NAME_SQL)) {
+
+            stmt.setString(1, displayName);
+            stmt.setLong(2, telegramId);
+            return stmt.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new RuntimeException("Error updating displayName for telegramId=" + telegramId, e);
+        }
+    }
+
+    /**
+     * Updates the {@code banned_until} and {@code ban_reason} columns for the specified user.
+     *
+     * @param userId      the internal database user identifier
+     * @param bannedUntil timestamp until which the user is banned, or {@code null} to clear the ban
+     * @param banReason   optional explanation for the ban
+     * @return {@code true} if exactly one user record was updated, {@code false} otherwise
+     * @throws RuntimeException if a database access error occurs
+     */
+    @Override
+    public boolean banUser(Long userId, Instant bannedUntil, String banReason) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(BAN_USER_SQL)) {
+
+            stmt.setTimestamp(1, bannedUntil != null ? Timestamp.from(bannedUntil) : null);
+            stmt.setString(2, banReason);
+            stmt.setLong(3, userId);
+            return stmt.executeUpdate() == 1;
+        } catch (SQLException e) {
+            throw new RuntimeException("Error banning user id=" + userId, e);
+        }
+    }
+
+    /**
      * Maps the current row of a {@link ResultSet} into a {@link UserRecord}.
      *
      * @param rs the active result set positioned at a valid user row
@@ -107,12 +182,18 @@ public class UserDaoJdbc implements UserDao {
      * @throws SQLException if a column access error occurs
      */
     private UserRecord mapRow(ResultSet rs) throws SQLException {
+        Timestamp bannedUntilTs = rs.getTimestamp("banned_until");
+        Timestamp createdAtTs = rs.getTimestamp("created_at");
+
         return new UserRecord(
                 rs.getLong("id"),
                 rs.getLong("telegram_id"),
                 rs.getString("username"),
+                rs.getString("display_name"),
                 Role.valueOf(rs.getString("role")),
-                rs.getTimestamp("created_at").toInstant()
+                bannedUntilTs != null ? bannedUntilTs.toInstant() : null,
+                rs.getString("ban_reason"),
+                createdAtTs != null ? createdAtTs.toInstant() : null
         );
     }
 }
