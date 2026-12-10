@@ -3,74 +3,112 @@ package ua.terminal.bot.fsm;
 import ua.terminal.model.dto.PostDraft;
 import ua.terminal.model.enums.UserState;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe in-memory session manager that tracks per-user FSM states ({@link UserState})
- * and active {@link PostDraft} objects during multi-step bot interactions.
+ * Thread-safe in-memory session manager that tracks per-user FSM states ({@link UserState}),
+ * active {@link PostDraft} objects, and sliding-window hourly post submission rate limits.
  */
 public class SessionManager {
-    private final Map<Long, UserState> userStates = new ConcurrentHashMap<>();
-    private final Map<Long, PostDraft> userDrafts = new ConcurrentHashMap<>();
+    private static final int MAX_SUBMISSIONS_PER_HOUR = 3;
+    private static final Duration RATE_WINDOW = Duration.ofHours(1);
+
+    private final Map<Long, UserState> states = new ConcurrentHashMap<>();
+    private final Map<Long, PostDraft> drafts = new ConcurrentHashMap<>();
+    private final Map<Long, Deque<Instant>> submissionTimestamps = new ConcurrentHashMap<>();
 
     /**
      * Returns the current FSM state for the specified user.
      *
-     * @param telegramId the unique Telegram user identifier
-     * @return the user's current {@link UserState}, or {@link UserState#IDLE} if no active state is stored
+     * @param userId the unique Telegram user ID
+     * @return the user's active {@link UserState}, or {@link UserState#IDLE} if none is stored
      */
-    public UserState getUserState(Long telegramId) {
-        return userStates.getOrDefault(telegramId, UserState.IDLE);
+    public UserState getState(Long userId) {
+        return states.getOrDefault(userId, UserState.IDLE);
     }
 
     /**
-     * Updates the FSM state for the specified user.
-     * Passing {@code null} or {@link UserState#IDLE} removes the stored state entry.
+     * Updates the FSM state for the specified user; passing {@code null} or {@link UserState#IDLE} clears it.
      *
-     * @param telegramId the unique Telegram user identifier
-     * @param state      the new {@link UserState} to set, or {@code null}/{@link UserState#IDLE} to reset
+     * @param userId the unique Telegram user ID
+     * @param state  the new {@link UserState} to assign
      */
-    public void setUserState(Long telegramId, UserState state) {
+    public void setState(Long userId, UserState state) {
         if (state == null || state == UserState.IDLE) {
-            userStates.remove(telegramId);
+            states.remove(userId);
         } else {
-            userStates.put(telegramId, state);
+            states.put(userId, state);
         }
     }
 
     /**
-     * Retrieves the in-progress post draft associated with the specified user.
+     * Retrieves the active {@link PostDraft} for the specified user.
      *
-     * @param telegramId the unique Telegram user identifier
+     * @param userId the unique Telegram user ID
      * @return the user's current {@link PostDraft}, or {@code null} if none is stored
      */
-    public PostDraft getDraft(Long telegramId) {
-        return userDrafts.get(telegramId);
+    public PostDraft getDraft(Long userId) {
+        return drafts.get(userId);
     }
 
     /**
-     * Stores or updates the in-progress post draft for the specified user.
-     * Passing {@code null} removes any existing draft for the user.
+     * Stores or replaces the active {@link PostDraft} for the specified user.
      *
-     * @param telegramId the unique Telegram user identifier
-     * @param draft      the {@link PostDraft} to store, or {@code null} to clear the draft
+     * @param userId the unique Telegram user ID
+     * @param draft  the {@link PostDraft} to store
      */
-    public void updateDraft(Long telegramId, PostDraft draft) {
-        if (draft == null) {
-            userDrafts.remove(telegramId);
-        } else {
-            userDrafts.put(telegramId, draft);
+    public void saveDraft(Long userId, PostDraft draft) {
+        drafts.put(userId, draft);
+    }
+
+    /**
+     * Clears both the stored FSM state and any active post draft for the specified user.
+     *
+     * @param userId the unique Telegram user ID
+     */
+    public void resetSession(Long userId) {
+        states.remove(userId);
+        drafts.remove(userId);
+    }
+
+    /**
+     * Checks whether the user is within the allowed hourly post submission limit at the given instant.
+     *
+     * @param userId the unique Telegram user ID
+     * @param now    current reference timestamp
+     * @return {@code true} if the user has fewer than {@value #MAX_SUBMISSIONS_PER_HOUR} submissions in the last hour
+     */
+    public boolean canSubmitPost(Long userId, Instant now) {
+        Deque<Instant> timestamps = submissionTimestamps.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        synchronized (timestamps) {
+            pruneOld(timestamps, now);
+            return timestamps.size() < MAX_SUBMISSIONS_PER_HOUR;
         }
     }
 
     /**
-     * Clears both the stored FSM state and any in-progress post draft for the specified user.
+     * Records a completed post submission timestamp for rate-limit tracking.
      *
-     * @param telegramId the unique Telegram user identifier
+     * @param userId the unique Telegram user ID
+     * @param now    timestamp of the submission
      */
-    public void clearSession(Long telegramId) {
-        userStates.remove(telegramId);
-        userDrafts.remove(telegramId);
+    public void recordSubmission(Long userId, Instant now) {
+        Deque<Instant> timestamps = submissionTimestamps.computeIfAbsent(userId, k -> new ArrayDeque<>());
+        synchronized (timestamps) {
+            pruneOld(timestamps, now);
+            timestamps.addLast(now);
+        }
+    }
+
+    private void pruneOld(Deque<Instant> timestamps, Instant now) {
+        Instant cutoff = now.minus(RATE_WINDOW);
+        while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
+            timestamps.pollFirst();
+        }
     }
 }

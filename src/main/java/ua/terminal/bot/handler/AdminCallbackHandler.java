@@ -1,150 +1,221 @@
 package ua.terminal.bot.handler;
 
-import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
-import org.telegram.telegrambots.meta.api.objects.Message;
-import ua.terminal.bot.TerminalBot;
-import ua.terminal.config.AppConfig;
+import ua.terminal.bot.MessageSender;
+import ua.terminal.bot.view.HtmlEscaper;
+import ua.terminal.bot.view.KeyboardFactory;
+import ua.terminal.bot.view.PostMessageFormatter;
+import ua.terminal.model.dto.CallbackContext;
 import ua.terminal.model.entity.PostRecord;
+import ua.terminal.model.entity.UserRecord;
+import ua.terminal.model.enums.ReactionType;
+import ua.terminal.model.enums.RejectionReason;
 import ua.terminal.service.ModerationService;
 import ua.terminal.service.PostService;
+import ua.terminal.service.ReactionService;
+import ua.terminal.service.UserService;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 /**
- * Handles administrator moderation callback queries ({@code approve_<postId>} and {@code reject_<postId>}),
- * coordinating post approval, publication to the Telegram channel, rejection, and admin UI feedback.
+ * Handles administrator moderation workflows: displaying the pending queue, approving and publishing posts
+ * to the channel, rejecting submissions with optional reasons, and issuing 24-hour author bans.
  */
 public class AdminCallbackHandler {
-    private final TerminalBot bot;
+    private final MessageSender sender;
     private final ModerationService moderationService;
     private final PostService postService;
+    private final UserService userService;
+    private final ReactionService reactionService;
+    private final String channelUsername;
 
     /**
-     * Creates a new {@code AdminCallbackHandler} with the required bot and service dependencies.
+     * Creates a new {@code AdminCallbackHandler} with the required messaging, service, and channel dependencies.
      *
-     * @param bot               the {@link TerminalBot} instance used to publish posts and send admin responses
-     * @param moderationService the service handling post approval and rejection workflows
-     * @param postService       the service used to retrieve post metadata for confirmation messages
+     * @param sender            outbound Telegram {@link MessageSender}
+     * @param moderationService service coordinating post approval and rejection transitions
+     * @param postService       service used to load pending and individual post records
+     * @param userService       service used to resolve authors and record bans
+     * @param reactionService   service providing initial reaction counters for newly published posts
+     * @param channelUsername   target public channel handle for publishing approved posts
      */
-    public AdminCallbackHandler(TerminalBot bot,
+    public AdminCallbackHandler(MessageSender sender,
                                 ModerationService moderationService,
-                                PostService postService) {
-        this.bot = bot;
+                                PostService postService,
+                                UserService userService,
+                                ReactionService reactionService,
+                                String channelUsername) {
+        this.sender = sender;
         this.moderationService = moderationService;
         this.postService = postService;
+        this.userService = userService;
+        this.reactionService = reactionService;
+        this.channelUsername = channelUsername;
     }
 
     /**
-     * Dispatches an administrator moderation {@link CallbackQuery} based on its callback data prefix
-     * ({@code approve_} or {@code reject_}).
+     * Sends all currently pending posts as interactive moderation cards to the administrator.
      *
-     * @param callback the incoming Telegram callback query from an administrator
+     * @param adminTelegramId the administrator's Telegram ID
      */
-    public void handleCallback(CallbackQuery callback) {
-        Long adminId = callback.getFrom().getId();
-        Integer messageId = callback.getMessage().getMessageId();
-        String data = callback.getData();
-
-        if (data.startsWith("approve_")) {
-            Long postId = Long.parseLong(data.substring("approve_".length()));
-            handleApprove(callback.getId(), adminId, messageId, postId);
-        } else if (data.startsWith("reject_")) {
-            Long postId = Long.parseLong(data.substring("reject_".length()));
-            handleReject(callback.getId(), adminId, messageId, postId);
+    public void showPendingQueue(Long adminTelegramId) {
+        List<PostRecord> pending = postService.getPendingPosts();
+        if (pending.isEmpty()) {
+            sender.sendHtmlMessage(adminTelegramId, "✅ Черга модерації порожня!");
+            return;
+        }
+        sender.sendHtmlMessage(adminTelegramId, "🛠 <b>У черзі на перевірку:</b> " + pending.size() + " пост(ів)");
+        for (PostRecord post : pending) {
+            UserRecord author = userService.findById(post.authorId()).orElse(null);
+            String card = PostMessageFormatter.formatModerationCard(post, author);
+            sender.sendHtmlMessage(adminTelegramId, card, KeyboardFactory.moderationActions(post.id()));
         }
     }
 
     /**
-     * Approves the specified post, publishes it to the configured Telegram channel,
-     * and updates the moderation card message with the publication outcome.
+     * Approves a pending post, publishes it to the channel with reaction buttons, updates the admin card,
+     * and notifies the author.
      *
-     * @param callbackId the Telegram callback query ID to acknowledge
-     * @param adminId    the Telegram ID of the moderating administrator
-     * @param messageId  the message ID of the moderation card to edit
-     * @param postId     the unique ID of the post to approve
+     * @param ctx    originating callback context
+     * @param postId the unique ID of the post to approve
      */
-    private void handleApprove(String callbackId, Long adminId, Integer messageId, Long postId) {
-        boolean approved = moderationService.approveAndPublish(postId, this::publishPostToChannel);
+    public void handleApprove(CallbackContext ctx, Long postId) {
+        PostRecord post = postService.getPostById(postId).orElse(null);
+        if (post == null) {
+            sender.answerCallback(ctx.callbackId(), "Пост не знайдено", true);
+            return;
+        }
 
-        if (approved) {
-            PostRecord post = postService.getPostById(postId).orElse(null);
-            String title = post != null ? escapeHtml(post.title()) : "#" + postId;
+        UserRecord author = userService.findById(post.authorId()).orElse(null);
+        String authorDisplayName = author != null ? author.effectiveAuthorName() : "Anonymous";
+        Map<ReactionType, Integer> initialCounts = reactionService.getCountsForPost(postId);
 
-            bot.answerCallbackSafe(callbackId, "Опубліковано в канал!");
-            bot.editHtmlMessageSafe(
-                    adminId,
-                    messageId,
-                    "✅ <b>Опубліковано в каналі " + AppConfig.getChannelUsername() + "</b>\n" +
-                            "Пост #" + postId + ": <b>" + title + "</b>"
+        boolean published = moderationService.approveAndPublish(postId, p -> {
+            String channelText = PostMessageFormatter.formatChannelPost(p, authorDisplayName);
+            return sender.sendHtmlMessage(
+                    channelUsername,
+                    channelText,
+                    KeyboardFactory.channelReactions(postId, initialCounts)
             );
-        } else {
-            bot.answerCallbackSafe(callbackId, "Помилка публікації або пост вже оброблено");
-            bot.sendHtmlMessageSafe(
-                    adminId,
-                    "⚠️ Не вдалося опублікувати пост #" + postId + ". Перевірте, чи бот є адміністратором каналу <code>"
-                            + AppConfig.getChannelUsername() + "</code> або чи пост ще має статус PENDING.",
-                    null
+        });
+
+        if (!published) {
+            sender.answerCallback(ctx.callbackId(), "Пост уже промодеровано або сталася помилка", true);
+            return;
+        }
+
+        sender.answerCallback(ctx.callbackId(), "✅ Опубліковано в канал!", false);
+        sender.editHtmlMessage(ctx.chatId(), ctx.messageId(), "✅ <b>Пост #" + postId + " опубліковано в канал!</b>", null);
+
+        if (author != null) {
+            sender.sendHtmlMessage(
+                    author.telegramId(),
+                    "🎉 Ваш пост <b>«" + HtmlEscaper.escape(post.title()) + "»</b> схвалено та опубліковано у " + channelUsername + "!"
             );
         }
     }
 
     /**
-     * Rejects the specified post and updates the moderation card message accordingly.
+     * Replaces the moderation card with a menu of predefined {@link RejectionReason} buttons.
      *
-     * @param callbackId the Telegram callback query ID to acknowledge
-     * @param adminId    the Telegram ID of the moderating administrator
-     * @param messageId  the message ID of the moderation card to edit
-     * @param postId     the unique ID of the post to reject
+     * @param ctx    originating callback context
+     * @param postId the unique ID of the post being rejected
      */
-    private void handleReject(String callbackId, Long adminId, Integer messageId, Long postId) {
-        boolean rejected = moderationService.rejectPost(postId);
-
-        if (rejected) {
-            bot.answerCallbackSafe(callbackId, "Відхилено");
-            bot.editHtmlMessageSafe(
-                    adminId,
-                    messageId,
-                    "❌ <b>Пост #" + postId + " відхилено.</b>"
-            );
-        } else {
-            bot.answerCallbackSafe(callbackId, "Пост вже оброблено");
-        }
+    public void handleRejectMenu(CallbackContext ctx, Long postId) {
+        sender.answerCallback(ctx.callbackId(), "Оберіть причину відмови", false);
+        sender.editHtmlMessage(
+                ctx.chatId(),
+                ctx.messageId(),
+                "❓ <b>Оберіть причину відхилення поста #" + postId + ":</b>",
+                KeyboardFactory.rejectionReasons(postId)
+        );
     }
 
     /**
-     * Formats a {@link PostRecord} as an HTML channel post and publishes it to the channel configured in {@link AppConfig}.
+     * Restores the full moderation card when the administrator cancels out of the rejection reason menu.
      *
-     * @param post the approved {@link PostRecord} to publish
-     * @return the Telegram message ID of the published channel post
-     * @throws Exception if sending the message to Telegram fails
+     * @param ctx    originating callback context
+     * @param postId the unique ID of the pending post
      */
-    private Long publishPostToChannel(PostRecord post) throws Exception {
-        String channelId = AppConfig.getChannelUsername();
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("<code>[").append(post.category().name()).append("]</code> <b>")
-                .append(escapeHtml(post.title())).append("</b>\n\n");
-        sb.append(escapeHtml(post.content())).append("\n");
-
-        if (post.sourceUrl() != null && !post.sourceUrl().isBlank()) {
-            sb.append("\n🔗 <a href=\"").append(escapeHtml(post.sourceUrl())).append("\">Джерело</a>");
+    public void handleRejectBack(CallbackContext ctx, Long postId) {
+        PostRecord post = postService.getPostById(postId).orElse(null);
+        if (post == null) {
+            sender.answerCallback(ctx.callbackId(), "Пост не знайдено", true);
+            return;
         }
-        sb.append("\n\n#").append(post.category().name().toLowerCase());
-
-        Message sent = bot.sendHtmlMessage(channelId, sb.toString(), null);
-        return Long.valueOf(sent.getMessageId());
+        sender.answerCallback(ctx.callbackId(), "Повернення до картки", false);
+        UserRecord author = userService.findById(post.authorId()).orElse(null);
+        String card = PostMessageFormatter.formatModerationCard(post, author);
+        sender.editHtmlMessage(ctx.chatId(), ctx.messageId(), card, KeyboardFactory.moderationActions(postId));
     }
 
     /**
-     * Escapes special HTML characters ({@code &}, {@code <}, {@code >}) for safe rendering in Telegram HTML parse mode.
+     * Rejects a pending post with the chosen {@link RejectionReason} (or without reason if {@code "NONE"}),
+     * updates the admin card, and notifies the author.
      *
-     * @param text the raw text to escape, or {@code null}
-     * @return the HTML-escaped string, or an empty string if {@code text} is {@code null}
+     * @param ctx       originating callback context
+     * @param postId    the unique ID of the post to reject
+     * @param reasonArg enum name of {@link RejectionReason}, or {@code "NONE"} for no reason
      */
-    private String escapeHtml(String text) {
-        if (text == null) {
-            return "";
+    public void handleRejectConfirm(CallbackContext ctx, Long postId, String reasonArg) {
+        PostRecord post = postService.getPostById(postId).orElse(null);
+        if (post == null) {
+            sender.answerCallback(ctx.callbackId(), "Пост не знайдено", true);
+            return;
         }
-        return text.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;");
+
+        String reasonLabel = "NONE".equals(reasonArg)
+                ? null
+                : RejectionReason.valueOf(reasonArg).getLabel();
+
+        if (!moderationService.rejectPost(postId, reasonLabel)) {
+            sender.answerCallback(ctx.callbackId(), "Пост уже оброблено", true);
+            return;
+        }
+
+        sender.answerCallback(ctx.callbackId(), "❌ Відхилено", false);
+        String adminSummary = "❌ <b>Пост #" + postId + " відхилено.</b>"
+                + (reasonLabel != null ? "\nПричина: <i>" + HtmlEscaper.escape(reasonLabel) + "</i>" : "");
+        sender.editHtmlMessage(ctx.chatId(), ctx.messageId(), adminSummary, null);
+
+        userService.findById(post.authorId()).ifPresent(author -> {
+            String userNotice = "😔 На жаль, ваш пост <b>«" + HtmlEscaper.escape(post.title()) + "»</b> було відхилено модератором."
+                    + (reasonLabel != null ? "\n💬 Причина: <i>" + HtmlEscaper.escape(reasonLabel) + "</i>" : "");
+            sender.sendHtmlMessage(author.telegramId(), userNotice);
+        });
+    }
+
+    /**
+     * Rejects the post for spam/rule violation, bans its author for 24 hours, and notifies both admin and author.
+     *
+     * @param ctx    originating callback context
+     * @param postId the unique ID of the offending post
+     */
+    public void handleBan24h(CallbackContext ctx, Long postId) {
+        PostRecord post = postService.getPostById(postId).orElse(null);
+        if (post == null) {
+            sender.answerCallback(ctx.callbackId(), "Пост не знайдено", true);
+            return;
+        }
+
+        String banReason = "Спам / порушення правил публікацій";
+        moderationService.rejectPost(postId, banReason);
+        userService.banUser(post.authorId(), Duration.ofHours(24), banReason);
+
+        sender.answerCallback(ctx.callbackId(), "🔨 Користувача заблоковано на 24 год", false);
+        sender.editHtmlMessage(
+                ctx.chatId(),
+                ctx.messageId(),
+                "🔨 <b>Пост #" + postId + " відхилено, автора заблоковано на 24 години.</b>",
+                null
+        );
+
+        userService.findById(post.authorId()).ifPresent(author ->
+                sender.sendHtmlMessage(
+                        author.telegramId(),
+                        "⛔ Ваш пост відхилено, а доступ до створення публікацій обмежено на 24 години.\nПричина: <i>" + banReason + "</i>"
+                )
+        );
     }
 }
