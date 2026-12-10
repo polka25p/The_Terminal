@@ -3,6 +3,7 @@ package ua.terminal.config;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -13,23 +14,34 @@ public final class DatabaseConfig {
 
     private static final HikariDataSource DATA_SOURCE;
 
+    private static final String POSTGRES_DRIVER = "org.postgresql.Driver";
+    private static final int MAX_POOL_SIZE = 15;
+    private static final int MIN_IDLE_CONNECTIONS = 2;
+    private static final long IDLE_TIMEOUT_MS = 30_000L;
+    private static final long CONNECTION_TIMEOUT_MS = 2_000L;
+    private static final long MAX_LIFETIME_MS = 600_000L;
+
     static {
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(AppConfig.getDbUrl());
         config.setUsername(AppConfig.getDbUser());
         config.setPassword(AppConfig.getDbPassword());
-        config.setDriverClassName("org.postgresql.Driver");
+        config.setDriverClassName(POSTGRES_DRIVER);
 
-        config.setMaximumPoolSize(15);
-        config.setMinimumIdle(2);
-        config.setIdleTimeout(30000);
-        config.setConnectionTimeout(2000);
-        config.setMaxLifetime(600000);
+        config.setMaximumPoolSize(MAX_POOL_SIZE);
+        config.setMinimumIdle(MIN_IDLE_CONNECTIONS);
+        config.setIdleTimeout(IDLE_TIMEOUT_MS);
+        config.setConnectionTimeout(CONNECTION_TIMEOUT_MS);
+        config.setMaxLifetime(MAX_LIFETIME_MS);
 
         DATA_SOURCE = new HikariDataSource(config);
     }
 
     private DatabaseConfig() {
+    }
+
+    public static DataSource getDataSource() {
+        return DATA_SOURCE;
     }
 
     /**
