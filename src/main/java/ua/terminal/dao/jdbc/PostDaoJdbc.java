@@ -6,6 +6,7 @@ import ua.terminal.model.entity.PostRecord;
 import ua.terminal.model.enums.PostCategory;
 import ua.terminal.model.enums.PostStatus;
 
+import javax.sql.DataSource;
 import java.sql.*;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -47,6 +48,24 @@ public class PostDaoJdbc implements PostDao {
             WHERE id = ?
             """;
 
+    private final DataSource dataSource;
+
+    /**
+     * Creates a {@code PostDaoJdbc} backed by the default {@link DataSource} from {@link DatabaseConfig}.
+     */
+    public PostDaoJdbc() {
+        this(DatabaseConfig.getDataSource());
+    }
+
+    /**
+     * Creates a {@code PostDaoJdbc} using the provided {@link DataSource}.
+     *
+     * @param dataSource the JDBC {@link DataSource} used to acquire database connections
+     */
+    public PostDaoJdbc(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
     /**
      * Inserts a new post into the {@code posts} table and returns the persisted record.
      *
@@ -60,7 +79,7 @@ public class PostDaoJdbc implements PostDao {
         Instant createdAt = post.createdAt() != null ? post.createdAt() : Instant.now();
         PostStatus status = post.status() != null ? post.status() : PostStatus.PENDING;
 
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(INSERT_SQL)) {
 
             stmt.setLong(1, post.authorId());
@@ -91,7 +110,7 @@ public class PostDaoJdbc implements PostDao {
      */
     @Override
     public Optional<PostRecord> findById(Long id) {
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(FIND_BY_ID_SQL)) {
 
             stmt.setLong(1, id);
@@ -113,7 +132,7 @@ public class PostDaoJdbc implements PostDao {
     @Override
     public List<PostRecord> findByStatus(PostStatus status) {
         List<PostRecord> posts = new ArrayList<>();
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(FIND_BY_STATUS_SQL)) {
 
             stmt.setString(1, status.name());
@@ -140,7 +159,7 @@ public class PostDaoJdbc implements PostDao {
      */
     @Override
     public boolean approveAndPublish(Long postId, Long telegramMessageId) {
-        try (Connection conn = DatabaseConfig.getConnection()) {
+        try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(false);
 
             try (PreparedStatement stmt = conn.prepareStatement(APPROVE_POST_SQL)) {
@@ -179,7 +198,7 @@ public class PostDaoJdbc implements PostDao {
      */
     @Override
     public boolean updateStatus(Long postId, PostStatus newStatus) {
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(UPDATE_STATUS_SQL)) {
 
             stmt.setString(1, newStatus.name());

@@ -5,6 +5,7 @@ import ua.terminal.dao.UserDao;
 import ua.terminal.model.entity.UserRecord;
 import ua.terminal.model.enums.Role;
 
+import javax.sql.DataSource;
 import java.sql.*;
 import java.time.Instant;
 import java.util.Optional;
@@ -27,6 +28,24 @@ public class UserDaoJdbc implements UserDao {
             WHERE telegram_id = ?
             """;
 
+    private final DataSource dataSource;
+
+    /**
+     * Creates a {@code UserDaoJdbc} backed by the default {@link DataSource} from {@link DatabaseConfig}.
+     */
+    public UserDaoJdbc() {
+        this(DatabaseConfig.getDataSource());
+    }
+
+    /**
+     * Creates a {@code UserDaoJdbc} using the provided {@link DataSource}.
+     *
+     * @param dataSource the JDBC {@link DataSource} used to acquire database connections
+     */
+    public UserDaoJdbc(DataSource dataSource) {
+        this.dataSource = dataSource;
+    }
+
     /**
      * Inserts a new user or updates the username of an existing user on {@code telegram_id} conflict.
      *
@@ -40,7 +59,7 @@ public class UserDaoJdbc implements UserDao {
         Instant createdAt = user.createdAt() != null ? user.createdAt() : Instant.now();
         Role role = user.role() != null ? user.role() : Role.USER;
 
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(UPSERT_SQL)) {
 
             stmt.setLong(1, user.telegramId());
@@ -68,7 +87,7 @@ public class UserDaoJdbc implements UserDao {
      */
     @Override
     public Optional<UserRecord> findByTelegramId(Long telegramId) {
-        try (Connection conn = DatabaseConfig.getConnection();
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(FIND_BY_TELEGRAM_ID_SQL)) {
 
             stmt.setLong(1, telegramId);
