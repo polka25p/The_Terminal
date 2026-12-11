@@ -2,102 +2,120 @@
 
 ## 1. Огляд і глосарій
 
-The Terminal — це асинхронний хаб технічного контенту та IT-новин для розробників, побудований як двоконтурна архітектурна система на базі одного Telegram-бота з рольовим розмежуванням доступу (RBAC: USER та ADMIN) та одного публічного Telegram-каналу. Користувачі покроково формують структуровані публікації у фіксованих технічних рубриках через машину скінченних станів (FSM), після чого матеріали зберігаються в локальній базі даних PostgreSQL 15+ за допомогою чистого JDBC з пулом з'єднань HikariCP та проходять інлайн-модерацію адміністратором для публікації в канал. Застосунок реалізовано на платформі Java 21 без застосування сторонніх високорівневих фреймворків (таких як Spring).
+The Terminal — це асинхронний хаб технічного контенту та IT-новин для розробників, побудований як двоконтурна архітектурна система на базі одного Telegram-бота з рольовим розмежуванням доступу (RBAC: `USER` та `ADMIN`) та одного публічного Telegram-каналу. Користувачі покроково формують структуровані публікації у фіксованих технічних рубриках через машину скінченних станів (FSM), переглядають власну історію та статистику, а читачі каналу залишають інлайн-реакції під опублікованими матеріалами. Матеріали зберігаються в локальній базі даних PostgreSQL 15+ за допомогою чистого JDBC з пулом з'єднань HikariCP та проходять інлайн-модерацію адміністратором (схвалення, відхилення з причиною, тимчасове блокування та розблокування авторів). Застосунок реалізовано на платформі Java 21 без застосування сторонніх високорівневих фреймворків (таких як Spring чи Hibernate).
 
-**Поза скоупом першої версії:** Веб-інтерфейс на базі сервлетів чи JSP, повнотекстовий пошук контенту (Elasticsearch/pg_trgm), інтерактивні реакції під постами в каналі, коментування безпосередньо через інтерфейс бота, контейнеризація в Docker на стадії підготовки до екзамену.
+**Поза скоупом поточної версії:** Веб-інтерфейс на базі сервлетів чи JSP, повнотекстовий пошук контенту (Elasticsearch / `pg_trgm`), коментування постів безпосередньо через інтерфейс бота, контейнеризація в Docker на стадії підготовки до екзамену.
 
 **Глосарій:**
 
 | Термін | Значення в цьому документі |
 |--------|----------------------------|
-| FSM (Finite State Machine) | Машина скінченних станів; механізм покрокового збереження стану діалогу користувача в оперативній пам'яті під час формування публікації. |
-| PostDraft | Тимчасовий об'єкт-чернетка в пам'яті бекенду, куди записуються проміжні поля автора до моменту фінального підтвердження. |
-| RBAC | Role-Based Access Control; механізм розмежування доступних команд та інтерфейсів на основі унікального Telegram ID (ролі USER та ADMIN). |
+| FSM (Finite State Machine) | Машина скінченних станів; механізм покрокового збереження стану діалогу користувача (`UserState`) в оперативній пам'яті під час формування публікації або зміни нікнейму. |
+| PostDraft | Незмінний (`record`) об'єкт-чернетка в пам'яті бекенду, куди записуються проміжні поля автора до моменту фінального підтвердження. |
+| RBAC | Role-Based Access Control; механізм розмежування доступних команд, кнопок і callback-дій на основі Telegram ID та ролі (`USER`, `ADMIN`). |
 | Long Polling | Метод взаємодії з Telegram Bot API, за якого бекенд самостійно циклічно опитує сервери Telegram на наявність нових подій (`Update`). |
-| Публічний канал | Окремий цільовий Telegram-канал, куди бот-адміністратор автоматично транслює остаточно схвалені записи. |
+| Публічний канал | Окремий цільовий Telegram-канал, куди бот-адміністратор автоматично транслює схвалені записи з інлайн-кнопками реакцій. |
 | HikariCP | Високопродуктивний пул з'єднань із базою даних на рівні JDBC. |
 
 ## 2. Функціональні вимоги
 
-| ID | User story | Пріоритет |
-|----|------------|-----------|
-| US-1 | Як **користувач**, я хочу надіслати команду `/start`, щоб зареєструватися в системі та отримати доступ до створення постів. | Must |
-| US-2 | Як **користувач**, я хочу за допомогою команди `/new_post` покроково ввести категорію, заголовок, зміст та URL, щоб сформувати структуровану заявку. | Must |
-| US-3 | Як **користувач**, я хочу переглянути прев'ю сформованої картки перед відправкою, щоб підтвердити або скасувати публікацію. | Must |
-| US-4 | Як **адміністратор**, я хочу отримувати картку нової заявки в особистий чат із кнопками `[Approve]` та `[Reject]`, щоб моделювати вхідний потік контенту. | Must |
-| US-5 | Як **адміністратор**, я хочу при натисканні `[Approve]` автоматично опублікувати пост у канал із транзакційним збереженням `telegram_message_id` у БД, щоб зафіксувати факт виходу матеріалу. | Must |
-| US-6 | Як **користувач**, я хочу отримати сповіщення від бота, коли мою публікацію буде схвалено або відхилено адміністратором, щоб знати статус заявки. | Should |
-| US-7 | Як **користувач**, я хочу надіслати команду `/cancel` на будь-якому кроці введення, щоб очистити чернетку та вийти з режиму створення. | Should |
-| US-8 | Як **користувач**, я хочу викликати команду `/my_posts`, щоб бачити історію власних публікацій та їхні поточні статуси. | Could |
-| US-9 | Як **читач каналу**, я хочу натискати інлайн-кнопки реакцій під опублікованим постом, щоб оцінити корисність матеріалу. | Won't (this time) |
-| US-10 | Як **адміністратор**, я хочу вказувати текстову причину відхилення поста для автора, щоб надати детальний зворотний зв'язок. | Won't (this time) |
+| ID | User story | Пріоритет | Статус |
+|----|------------|-----------|--------|
+| US-1 | Як **користувач**, я хочу надіслати команду `/start`, зареєструватися в системі та налаштувати публічний підпис (псевдонім, `@username` або `Anonymous`). | Must | Реалізовано |
+| US-2 | Як **користувач**, я хочу через `/new_post` або кнопку меню покроково ввести рубрику, заголовок, текст та опціональний URL (із можливістю повертатися на крок назад), щоб сформувати заявку. | Must | Реалізовано |
+| US-3 | Як **користувач**, я хочу переглянути HTML-прев'ю сформованої картки перед відправкою, щоб підтвердити, повернутись або скасувати публікацію. | Must | Реалізовано |
+| US-4 | Як **адміністратор**, я хочу отримувати картку нової заявки в особистий чат і переглядати чергу модерації з кнопками `[Опублікувати]`, `[Відхилити]` та `[Бан на 24 год]`. | Must | Реалізовано |
+| US-5 | Як **адміністратор**, я хочу при натисканні `[Опублікувати]` атомарно заблокувати пост (`PUBLISHING`), опублікувати його в канал і зберегти `telegram_message_id` у БД зі статусом `APPROVED` (або відкотити в `PENDING` при збої). | Must | Реалізовано |
+| US-6 | Як **користувач**, я хочу отримувати сповіщення від бота при схваленні, відхиленні (із причиною), блокуванні або розблокуванні мого акаунта. | Should | Реалізовано |
+| US-7 | Як **користувач**, я хочу надіслати `/cancel` або натиснути `[Скасувати]` на будь-якому кроці введення, щоб очистити чернетку та вийти з режиму створення. | Should | Реалізовано |
+| US-8 | Як **користувач**, я хочу через `🗂 Мої пости` (`/my_posts`) бачити пагіновану історію власних публікацій, їхні статуси, посилання на канал та причини відхилення. | Could | Реалізовано |
+| US-9 | Як **читач каналу**, я хочу натискати інлайн-кнопки реакцій (`🔥`, `💡`, `👎`) під опублікованим постом із миттєвим перемиканням та оновленням лічильників. | Should | Реалізовано |
+| US-10 | Як **адміністратор**, я хочу вказувати причину відхилення поста зі списку (або відхиляти без причини), бачити список заблокованих користувачів (`🔓 Заблоковані`) і знімати бани. | Should | Реалізовано |
+| US-11 | Як **користувач / адміністратор**, я хочу переглядати статистику публікацій і реакцій за 5 періодами (тиждень, минулий тиждень, місяць, минулий місяць, весь час), включно з лідербордом авторів для адміна. | Could | Реалізовано |
 
 ## 3. Нефункціональні вимоги
 
 | ID | Категорія | Вимога (з метрикою) |
 |----|-----------|---------------------|
 | NFR-1 | Продуктивність | Час обробки вхідного повідомлення від Telegram до відправки відповіді користувачу не перевищує 350 мс (p95) при роботі з локальною БД. |
-| NFR-2 | Надійність пулу | Час отримання з'єднання з HikariCP (`connectionTimeout`) ≤ 2000 мс; відсутність витоків з'єднань завдяки суворому використанню `try-with-resources`. |
-| NFR-3 | Цілісність даних | Модерація публікації виконується строго в транзакційному блоці: зміна статусу на `APPROVED` у БД скасовується (`rollback`), якщо відправка в Telegram-канал зазнала збою. |
-| NFR-4 | Безпека (RBAC) | Дії модерації (обробка `approve_*` та `reject_*` callback) захищені обов'язковою верифікацією Telegram ID користувача відносно `ADMIN_TELEGRAM_ID`. |
-| NFR-5 | Сумісність стеку | Додаток успішно компілюється та запускається на OpenJDK 21 (preview-фічі вимкнено) з підключенням до екземпляра PostgreSQL 15+. |
-| NFR-6 | Масштаб сесій | Збереження FSM-сесій у пам'яті через `ConcurrentHashMap` стабільно витримує щонайменше 500 одночасних незавершених чернеток без росту Heap-пам'яті понад 64 MB. |
+| NFR-2 | Надійність пулу | Час отримання з'єднання з HikariCP (`connectionTimeout`) ≤ 2000 мс (`maximumPoolSize = 15`, `minimumIdle = 2`); відсутність витоків з'єднань завдяки суворому використанню `try-with-resources`. |
+| NFR-3 | Цілісність даних | Модерація публікації захищена від гонки станів атомарним переходом `PENDING → PUBLISHING`, відкатом у `PENDING` при збої Telegram API та транзакційним `approveAndPublish` (`commit` / `rollback`). |
+| NFR-4 | Безпека (RBAC та HTML) | Усі адмін-дії (`CallbackData.Action#isAdminOnly()` та адмін-кнопки меню) верифікуються через `UserService#isAdmin`; користувацький текст екранується через `HtmlEscaper`; діє sliding-window rate limit (≤ 3 заявки/год) і заборона бану адміністраторів. |
+| NFR-5 | Сумісність стеку | Додаток компілюється та запускається на Java 21 (preview-фічі вимкнено) з підключенням до PostgreSQL 15+. |
+| NFR-6 | Масштаб сесій | Збереження FSM-сесій, чернеток, ID останньої підказки та лічильників rate-limit у пам'яті через `ConcurrentHashMap` стабільно витримує сотні одночасних активних користувачів без перевищення 64 MB Heap. |
 
 ## 4. Архітектура
 
-Архітектура реалізована за класичним 4-шаровим модульним принципом (Handler -> Service -> DAO -> Model) без використання сторонніх IoC/DI контейнерів.
+Архітектура реалізована за класичним **4-шаровим модульним принципом** (`Presentation → Service → DAO/Persistence → Model`) без сторонніх IoC/DI контейнерів. Увесь граф залежностей ініціалізується в `AppContext` (Composition Root), де `DelegatingMessageSender` (патерн Proxy) розриває циклічну залежність між `TerminalBot` та `UpdateRouter`.
 
 ```mermaid
 flowchart TD
-    TelegramServer["Telegram Bot API Cloud"] <-->|Long Polling / HTTPS| TelegramBot["TerminalBot (TelegramLongPollingBot)"]
-    
-    subgraph Presentation ["Presentation Layer"]
-        TelegramBot --> UpdateRouter["UpdateRouter"]
-        UpdateRouter --> UserHandler["UserCommandHandler & FSMHandler"]
+    TelegramServer["Telegram Bot API Cloud"] <-->|Long Polling / HTTPS| TelegramBot["TerminalBot (Adapter → MessageSender)"]
+
+    subgraph Presentation ["Presentation Layer (ua.terminal.bot)"]
+        TelegramBot --> UpdateRouter["UpdateRouter (RBAC & Dispatch)"]
+        UpdateRouter --> UserHandler["UserCommandHandler"]
+        UpdateRouter --> WizardHandler["PostWizardHandler"]
+        UpdateRouter --> StatsHandler["StatsHandler"]
+        UpdateRouter --> ReactHandler["ReactionCallbackHandler"]
         UpdateRouter --> AdminHandler["AdminCallbackHandler"]
-        UserHandler <--> SessionMgr["SessionManager (In-Memory FSM)"]
+        UserHandler <--> SessionMgr["SessionManager (In-Memory FSM & Rate Limit)"]
+        WizardHandler <--> SessionMgr
     end
 
-    subgraph Service ["Service / Business Layer"]
+    subgraph Service ["Service / Business Layer (ua.terminal.service)"]
         UserHandler --> UserService["UserService"]
         UserHandler --> PostService["PostService"]
-        AdminHandler --> ModerationService["ModerationService"]
-        ModerationService --> PostService
-        ModerationService --> ChannelPublisher["ChannelPublisherService"]
+        WizardHandler --> PostService
+        StatsHandler --> StatsService["StatsService (Facade)"]
+        ReactHandler --> ReactionService["ReactionService"]
+        AdminHandler --> ModerationService["ModerationService (Strategy: ChannelPublisher)"]
+        AdminHandler --> UserService
+        AdminHandler --> PostService
+        AdminHandler --> ReactionService
     end
 
-    subgraph Persistence ["Persistence Layer"]
+    subgraph Persistence ["Persistence Layer (ua.terminal.dao)"]
         UserService --> UserDao["UserDaoJdbc"]
         PostService --> PostDao["PostDaoJdbc"]
         ModerationService --> PostDao
-        UserDao <--> DataSource["HikariCP DataSource (Singleton)"]
+        ReactionService --> ReactionDao["ReactionDaoJdbc"]
+        StatsService --> UserDao
+        StatsService --> PostDao
+        StatsService --> ReactionDao
+        UserDao <--> DataSource["DatabaseConfig (HikariCP Singleton)"]
         PostDao <--> DataSource
+        ReactionDao <--> DataSource
     end
 
     DataSource <-->|Clean JDBC / TCP 5432| PostgresDB[("PostgreSQL 15+ (Local Engine)")]
-    ChannelPublisher -->|sendTextMessage| TelegramServer
 ```
 
 **Компоненти:**
 
-- **TerminalBot & UpdateRouter** — точка входу додатку: приймає об'єкти `Update` від Telegram API, перевіряє роль користувача та скеровує запит до відповідного обробника.
-- **SessionManager** — потокобезпечний менеджер станів (FSM) на базі `ConcurrentHashMap`, що зберігає та мутує об'єкти `PostDraft` у пам'яті під час діалогу.
-- **UserCommandHandler & AdminCallbackHandler** — компоненти презентаційного шару: формують меню, інлайн-клавіатури, текстові повідомлення та валідують вхідні рядки.
-- **ModerationService & PostService** — шар бізнес-логіки: містить алгоритми перевірки коректності публікацій, виклику транзакційних операцій та нотифікації учасників.
-- **ChannelPublisherService** — ізольований клієнт взаємодії з Telegram API для публікації затвердженого контенту в публічний канал.
-- **UserDaoJdbc & PostDaoJdbc** — рівень доступу до даних: виконує параметризовані SQL-запити через чистий JDBC з використанням `PreparedStatement`.
-- **HikariCP DataSource** — централізований синглтон-постачальник фізичних з'єднань пулу до локального інстансу PostgreSQL.
+- **Main & AppContext** — точка входу (`Main` із graceful shutdown hook для закриття пулу БД) та Composition Root (`AppContext`), що зв'язує всі шари через конструкторну ін'єкцію та `DelegatingMessageSender` (Proxy).
+- **TerminalBot & MessageSender** — адаптер поверх `TelegramLongPollingBot`, який ізолює бізнес-хендлери від бібліотеки `telegrambots` (відправка, редагування, видалення повідомлень і відповіді на callback-и).
+- **UpdateRouter** — центральний маршрутизатор вхідних `Update`, перевірка банів (з винятком для адміністраторів) та RBAC-контроль (`isAdminOnly()`).
+- **SessionManager** — потокобезпечний менеджер станів FSM (`UserState`), чернеток (`PostDraft`), ID останніх промпт-повідомлень майстра та sliding-window rate limiter (3 пости/год) на базі `ConcurrentHashMap`.
+- **Handlers (`UserCommandHandler`, `PostWizardHandler`, `StatsHandler`, `ReactionCallbackHandler`, `AdminCallbackHandler`)** та **View (`KeyboardFactory`, `PostMessageFormatter`, `HtmlEscaper`)** — презентаційний шар, валідація введення та формування HTML-повідомлень і клавіатур.
+- **Services (`UserService`, `PostService`, `ModerationService`, `ReactionService`, `StatsService`)** — шар бізнес-логіки, агрегація аналітики та керування життєвим циклом публікації через стратегію `ModerationService.ChannelPublisher`.
+- **DAO (`UserDaoJdbc`, `PostDaoJdbc`, `ReactionDaoJdbc`) & DatabaseConfig** — рівень доступу до PostgreSQL на чистому JDBC (`PreparedStatement`) із централізованим пулом HikariCP.
 
 ## 5. Модель даних
 
 ```mermaid
 erDiagram
     USERS ||--o{ POSTS : "creates"
+    POSTS ||--o{ POST_REACTIONS : "receives"
+
     USERS {
         bigint id PK
         bigint telegram_id UK
         varchar username
+        varchar display_name
         varchar role
+        timestamptz banned_until
+        text ban_reason
         timestamptz created_at
     }
     POSTS {
@@ -108,155 +126,156 @@ erDiagram
         text content
         text source_url
         varchar status
+        text rejection_reason
         bigint telegram_message_id
         timestamptz created_at
         timestamptz published_at
     }
+    POST_REACTIONS {
+        bigint id PK
+        bigint post_id FK
+        bigint user_telegram_id
+        varchar reaction_type
+        timestamptz created_at
+    }
 ```
 
-Категорії та статуси публікацій зафіксовані безпосередньо в реляційній схемі через перевірочні обмеження `CHECK` замість винесення в окремі таблиці, що оптимізує швидкість вибірок у чистому JDBC та спрощує транзакційну підтримку цілісності без зайвих `JOIN`.
+Категорії (`RELEASE`, `NEWS`, `DISCUSS`, `TIL`), статуси (`PENDING`, `PUBLISHING`, `APPROVED`, `REJECTED`) та типи реакцій (`FIRE`, `INSIGHTFUL`, `DISLIKE`) зафіксовані через `CHECK`-обмеження та Java-`enum`, що спрощує SQL-запити в чистому JDBC без зайвих `JOIN`. У таблиці `post_reactions` унікальний ключ `(post_id, user_telegram_id)` гарантує одну активну реакцію від одного користувача на пост.
 
 ## 6. Ключові сценарії
 
 ### 6.1. Покрокове створення публікації користувачем (FSM Flow)
 
-Сценарій демонструє проходження користувачем кроків майстра створення чернетки із збереженням результату в БД зі статусом `PENDING` або скасуванням операції.
+Сценарій демонструє проходження 4-крокового майстра в `PostWizardHandler` із перевіркою rate-limit, автоматичним видаленням попередньої промпт-підказки, можливістю кроку «Назад» та збереженням поста в БД зі статусом `PENDING`.
 
 ```mermaid
 sequenceDiagram
     actor User as Користувач
     participant Bot as TerminalBot
     participant Router as UpdateRouter
-    participant Handler as UserCommandHandler
+    participant Wizard as PostWizardHandler
     participant FSM as SessionManager
     participant PostSvc as PostService
     participant PostDao as PostDaoJdbc
     participant DB as PostgreSQL
 
-    User->>Bot: Надіслано команду /new_post
+    User->>Bot: 📝 Запропонувати пост (/new_post)
     Bot->>Router: route(Update)
-    Router->>Handler: handleNewPostCommand(userId)
-    Handler->>FSM: setUserState(userId, AWAITING_CATEGORY)
-    Handler->>FSM: updateDraft(userId, emptyDraft)
-    Handler-->>User: Оберіть рубрику [RELEASE, NEWS, DISCUSS, TIL]
+    Router->>Wizard: startWizard(userId)
+    Wizard->>FSM: canSubmitPost(userId, now)
+    Wizard->>FSM: saveDraft(empty) & setState(AWAITING_CATEGORY)
+    Wizard-->>User: Крок 1/4: Оберіть рубрику [RELEASE, NEWS, DISCUSS, TIL]
 
-    User->>Bot: Натискає кнопку [RELEASE]
+    User->>Bot: Callback cat_RELEASE
     Bot->>Router: route(CallbackQuery)
-    Router->>Handler: handleCategorySelection(userId, "RELEASE")
-    Handler->>FSM: updateDraft with Category
-    Handler->>FSM: setUserState(userId, AWAITING_TITLE)
-    Handler-->>User: Введіть заголовок публікації:
+    Router->>Wizard: handleCategorySelected(ctx, "RELEASE")
+    Wizard->>FSM: saveDraft(withCategory) & setState(AWAITING_TITLE)
+    Wizard-->>User: Крок 2/4: Введіть заголовок (до 200 символів)
 
     User->>Bot: Текст заголовка
     Bot->>Router: route(Update)
-    Router->>Handler: handleTitleInput(userId, text)
-    Handler->>FSM: updateDraft with Title
-    Handler->>FSM: setUserState(userId, AWAITING_CONTENT)
-    Handler-->>User: Надішліть зміст поста:
+    Router->>Wizard: handleTextStep(user, text)
+    Wizard->>FSM: saveDraft(withTitle) & setState(AWAITING_CONTENT)
+    Wizard-->>User: Крок 3/4: Введіть основний текст (до 3500 символів)
 
     User->>Bot: Текст публікації
     Bot->>Router: route(Update)
-    Router->>Handler: handleContentInput(userId, text)
-    Handler->>FSM: updateDraft with Content
-    Handler->>FSM: setUserState(userId, AWAITING_SOURCE_URL)
-    Handler-->>User: Вкажіть посилання на джерело або /skip:
+    Router->>Wizard: handleTextStep(user, text)
+    Wizard->>FSM: saveDraft(withContent) & setState(AWAITING_SOURCE_URL)
+    Wizard-->>User: Крок 4/4: Посилання https://... або [Пропустити]
 
-    User->>Bot: https://openjdk.org
-    Bot->>Router: route(Update)
-    Router->>Handler: handleSourceUrlInput(userId, url)
-    Handler->>FSM: updateDraft with URL
-    Handler->>FSM: setUserState(userId, AWAITING_CONFIRMATION)
-    Handler-->>User: Прев'ю картки + кнопки [Підтвердити] / [Скасувати]
+    User->>Bot: URL або Callback post_skip_url
+    Wizard->>FSM: saveDraft(withSourceUrl) & setState(AWAITING_CONFIRMATION)
+    Wizard-->>User: HTML-прев'ю картки + [Надіслати] / [Назад] / [Скасувати]
 
     alt Користувач підтверджує відправку
-        User->>Bot: Callback [CONFIRM]
-        Bot->>Router: route(CallbackQuery)
-        Router->>Handler: handleConfirm(userId)
-        Handler->>PostSvc: submitPost(PostDraft)
-        PostSvc->>PostDao: savePendingPost(PostDraft)
+        User->>Bot: Callback post_confirm
+        Router->>Wizard: handleConfirmPost(ctx, user)
+        Wizard->>PostSvc: submitDraft(draft)
+        PostSvc->>PostDao: save(PostRecord.newPending(...))
         PostDao->>DB: INSERT INTO posts (...) VALUES (..., 'PENDING')
-        DB-->>PostDao: 1 row affected (generated id)
-        PostDao-->>PostSvc: PostRecord
-        Handler->>FSM: clearSession(userId)
-        Handler-->>User: Матеріал прийнято на модерацію!
+        DB-->>PostDao: PostRecord (generated id)
+        Wizard->>FSM: recordSubmission & resetSession(userId)
+        Wizard-->>User: Пост #id надіслано на модерацію!
+        Wizard-->>Bot: Картка модерації адміністратору
     else Користувач скасовує створення
-        User->>Bot: Callback [CANCEL]
-        Handler->>FSM: clearSession(userId)
-        Handler-->>User: Створення поста скасовано.
+        User->>Bot: Callback post_cancel (/cancel)
+        Wizard->>FSM: resetSession(userId)
+        Wizard-->>User: Створення поста скасовано.
     end
 ```
 
-### 6.2. Транзакційна модерація та публікація в канал
+### 6.2. Атомарна модерація та публікація в канал
 
-Сценарій описує обробку схвалення заявки адміністратором із забезпеченням атомарності змін у разі мережевого збою взаємодії з Telegram API.
+Сценарій описує схвалення заявки адміністратором із захистом від подвійної публікації (`PENDING → PUBLISHING → APPROVED`) та відкатом у разі збою Telegram API.
 
 ```mermaid
 sequenceDiagram
     actor Admin as Адміністратор
     participant Bot as TerminalBot
     participant Router as UpdateRouter
-    participant ModHandler as AdminCallbackHandler
+    participant AdminH as AdminCallbackHandler
     participant ModSvc as ModerationService
-    participant Channel as Telegram Channel
     participant PostDao as PostDaoJdbc
     participant DB as PostgreSQL
+    participant Channel as Telegram Channel
     actor Author as Автор поста
 
-    Admin->>Bot: Натискає [Approve] (callback: approve_post_42)
+    Admin->>Bot: Натискає [Опублікувати] (callback: approve_42)
     Bot->>Router: route(CallbackQuery)
-    Router->>ModHandler: handleApprove(adminId, postId)
-    
-    alt Перевірка RBAC неуспішна
-        ModHandler-->>Admin: Помилка 403: Доступ заборонено
+
+    alt Перевірка RBAC неуспішна (isAdminOnly)
+        Router-->>Admin: ⛔ Доступ заборонено
     else Перевірка RBAC успішна
-        ModHandler->>ModSvc: approveAndPublish(postId)
-        ModSvc->>PostDao: findById(postId)
-        PostDao->>DB: SELECT * FROM posts WHERE id = 42
-        DB-->>PostDao: PostRecord (status: PENDING)
-        
-        ModSvc->>Channel: execute(SendTextMessage to @channel)
-        
-        alt Помилка публікації в канал (Timeout / API Error)
-            Channel-->>ModSvc: TelegramApiException
-            ModSvc-->>ModHandler: Operation Failed
-            ModHandler-->>Admin: Помилка відправки в канал. Статус у БД не змінено.
+        Router->>AdminH: handleApprove(ctx, 42)
+        AdminH->>ModSvc: approveAndPublish(42, ChannelPublisher lambda)
+        ModSvc->>PostDao: tryLockForPublishing(42)
+        PostDao->>DB: UPDATE posts SET status='PUBLISHING' WHERE id=42 AND status='PENDING'
+        DB-->>PostDao: locked = true
+
+        ModSvc->>Channel: publishToChannel(post) → sendHtmlMessage(@channel, text, reactionsKeyboard)
+
+        alt Помилка публікації в канал (TelegramApiException)
+            Channel-->>ModSvc: Exception
+            ModSvc->>PostDao: updateStatus(42, PENDING)
+            PostDao->>DB: UPDATE posts SET status='PENDING' WHERE id=42
+            ModSvc-->>AdminH: false
+            AdminH-->>Admin: Пост уже промодеровано або сталася помилка
         else Публікація успішна
-            Channel-->>ModSvc: Message (message_id = 777)
-            ModSvc->>PostDao: updateStatusAndMessageIdTransactional(postId, 'APPROVED', 777)
-            Note over PostDao,DB: Connection.setAutoCommit(false)
+            Channel-->>ModSvc: telegramMessageId = 777
+            ModSvc->>PostDao: approveAndPublish(42, 777)
+            Note over PostDao,DB: Connection.setAutoCommit(false) + commit/rollback
             PostDao->>DB: UPDATE posts SET status='APPROVED', telegram_message_id=777, published_at=NOW() WHERE id=42
-            alt Помилка запису в базу даних
-                DB-->>PostDao: SQLException
-                Note over PostDao,DB: Connection.rollback()
-                PostDao-->>ModSvc: Rollback executed
-                ModSvc-->>ModHandler: Database Error
-            else Успішний коміт транзакції
-                Note over PostDao,DB: Connection.commit()
-                PostDao-->>ModSvc: Success
-                ModSvc->>Bot: sendNotification(authorTelegramId, "Ваш пост опубліковано!")
-                Bot-->>Author: Сповіщення: Ваш матеріал опубліковано в каналі!
-                ModSvc-->>ModHandler: Success
-                ModHandler-->>Admin: Картку оновлено: [Опубліковано в каналі]
-            end
+            PostDao-->>ModSvc: true
+            ModSvc-->>AdminH: true
+            AdminH-->>Admin: ✅ Пост #42 опубліковано в канал!
+            AdminH-->>Author: 🎉 Ваш пост схвалено та опубліковано у @channel!
         end
     end
 ```
 
-## 7. Ескіз API
+## 7. Ескіз API (Команди та Callback-протокол)
 
-Взаємодія із системою здійснюється через протокол Telegram Bot API у формі команд, текстових повідомлень у межах FSM та Callback-запитів інлайн-клавіатур.
+Взаємодія із системою здійснюється через Telegram Bot API у формі команд, кнопок Reply-клавіатури, текстових повідомлень FSM та типізованих `CallbackData`.
 
-| Метод / Тип | Команда / Callback | Призначення | Доступ |
-|-------------|--------------------|-------------|--------|
-| Message | `/start` | Реєстрація користувача в таблиці `users` та показ вітання. | Будь-який користувач |
-| Message | `/new_post` | Ініціалізація машини станів (FSM) створення нової публікації. | USER, ADMIN |
-| Message | `/cancel` | Скидання активного кроку FSM та очищення сесії з пам'яті. | USER, ADMIN |
-| Message | Текстове введення | Передача заголовка/тексту/URL відповідно до поточного `UserState`. | USER, ADMIN |
-| CallbackQuery | `category_<CODE>` | Фіксація рубрики (`RELEASE`, `NEWS`, `DISCUSS`, `TIL`). | USER, ADMIN |
-| CallbackQuery | `post_confirm` | Фінальне підтвердження та переведення чернетки в статус `PENDING`. | USER, ADMIN |
-| CallbackQuery | `post_cancel` | Відхилення чернетки на етапі попереднього перегляду. | USER, ADMIN |
-| CallbackQuery | `approve_post_<id>` | Публікація в канал і транзакційне переведення в `APPROVED`. | Тільки ADMIN |
-| CallbackQuery | `reject_post_<id>` | Оновлення статусу поста на `REJECTED` та нотифікація автора. | Тільки ADMIN |
+| Тип | Команда / Callback | Призначення | Доступ |
+|-----|--------------------|-------------|--------|
+| Message | `/start` | Реєстрація, налаштування публічного нікнейму та показ головного меню. | Усі |
+| Message | `/cancel` | Скидання активного кроку FSM та очищення сесії з пам'яті. | Усі |
+| Message | `📝 Запропонувати пост` / `/new_post` | Старт 4-крокового майстра створення публікації. | USER, ADMIN |
+| Message | `🗂 Мої пости` / `/my_posts` | Перегляд власних заявок із пагінацією. | USER, ADMIN |
+| Message | `📊 Моя статистика` / `/stats` | Особиста статистика публікацій і реакцій. | USER, ADMIN |
+| Message | `🎭 Змінити нікнейм` | Перехід у стан `AWAITING_DISPLAY_NAME` для зміни підпису. | USER, ADMIN |
+| Message | `🛠 Черга модерації` / `/pending` | Виведення карток усіх `PENDING`-постів на модерацію. | Тільки ADMIN |
+| Message | `📈 Аналітика каналу` | Загальна статистика каналу, топ-рубрика й топ авторів. | Тільки ADMIN |
+| Message | `🔓 Заблоковані` | Перегляд списку активних банів із кнопками розблокування. | Тільки ADMIN |
+| Callback | `nick_username`, `nick_anon`, `nick_cancel` | Вибір або скасування зміни публічного підпису. | USER, ADMIN |
+| Callback | `cat_<CATEGORY>`, `post_skip_url`, `post_back`, `post_confirm`, `post_cancel` | Навігація та керування кроками FSM-майстра. | USER, ADMIN |
+| Callback | `myposts_<page>`, `ustats_<PERIOD>`, `close_view` | Пагінація постів, перемикання періодів статистики, закриття перегляду. | USER, ADMIN |
+| Callback | `react_<postId>_<REACTION_TYPE>` | Перемикання реакцій (`FIRE`, `INSIGHTFUL`, `DISLIKE`) під постом у каналі. | Усі читачі |
+| Callback | `approve_<postId>` | Атомарна публікація поста в канал і переведення в `APPROVED`. | Тільки ADMIN |
+| Callback | `reject_menu_<postId>`, `reject_do_<postId>_<REASON>`, `reject_back_<postId>` | Відкриття меню причин відмови, підтвердження відхилення, повернення до картки. | Тільки ADMIN |
+| Callback | `ban24_<postId>`, `unban_<userId>`, `astats_<PERIOD>` | Бан автора на 24 год (із захистом від бану адмінів), розбан, адмін-статистика. | Тільки ADMIN |
 
 ## 8. Ризики та альтернативи
 
@@ -264,13 +283,14 @@ sequenceDiagram
 
 | Ризик | Імовірність | Вплив | Як пом'якшуємо |
 |-------|-------------|-------|----------------|
-| Втрата сесій FSM при перезапуску додатку | Середня | Низька | Чернетки знаходяться в пам'яті лише кілька хвилин; при втраті бот надсилає зрозуміле прохання повторити `/new_post`. |
-| Збій мережі під час відправки поста в Telegram-канал при модерації | Середня | Висока | Виклик Telegram API виконується до відкриття транзакції оновлення статусу; при збої статус у БД залишається `PENDING`. |
-| Вичерпання пулу з'єднань HikariCP через незакриті з'єднання | Середня | Критичний | Використання виключно конструкцій `try-with-resources` для `Connection`, `PreparedStatement` та `ResultSet`; встановлення `leakDetectionThreshold = 2000`. |
-| Перевищення максимального ліміту довжини тексту Telegram (4096 символів) | Висока | Середня | Валідація довжини рядків на етапі FSM: заголовок ≤ 120 символів, тіло матеріалу ≤ 3000 символів. |
+| Втрата сесій FSM при перезапуску додатку | Середня | Низька | Чернетки живуть у пам'яті кілька хвилин; якщо чернетку не знайдено, бот коректно повідомляє користувача та пропонує почати заново. |
+| Збій мережі під час публікації в канал або подвійне натискання `[Опублікувати]` | Середня | Висока | Пост атомарно блокується в `PUBLISHING` до виклику Telegram API; при помилці статус повертається в `PENDING`, а фіксація `APPROVED` виконується транзакційно. |
+| Вичерпання пулу з'єднань HikariCP через незакриті з'єднання | Низька | Критичний | Усі `Connection`, `PreparedStatement` і `ResultSet` відкриваються виключно в `try-with-resources`; `connectionTimeout = 2000 мс`, `maximumPoolSize = 15`, graceful shutdown закриває пул через `Runtime.addShutdownHook`. |
+| Перевищення ліміту довжини повідомлення Telegram (4096 символів) та поломка HTML-розмітки | Висока | Середня | Валідація довжини на етапі FSM: заголовок ≤ 200 символів, тіло поста ≤ 3500 символів (`PostWizardHandler`); обов'язкове екранування користувацького тексту через `HtmlEscaper`. |
+| Спам-заявки або випадковий самобан адміністратора | Середня | Середня | Sliding-window rate limit (3 заявки/год у `SessionManager`); захист від бану адмінів у `AdminCallbackHandler` і виняток для адмінів у `UpdateRouter#isBlockedByBan`. |
 
 **Розглянуті альтернативи:**
 
-- **Spring Boot + Spring Data JPA замість чистої Java 21 / JDBC:** Відкинуто, оскільки мета проєкту — фундаментальне опанування багатопоточності, керування життєвим циклом з'єднань через HikariCP та явного управління транзакціями без фреймворків.
-- **Web-інтерфейс (JSP / Servlets) замість клієнта Telegram:** Відкинуто через застарілість технології JSP, непродуктивні витрати часу на верстку HTML/CSS та вищу практичну цінність асинхронного бота для сучасного портфоліо.
-- **Зберігання проміжних кроків FSM у PostgreSQL замість `ConcurrentHashMap`:** Відкинуто на етапі MVP, щоб уникнути зайвого навантаження на диск через постійні операції запису та видалення короткоживучих сесій.
+- **Spring Boot + Spring Data JPA замість чистої Java 21 / JDBC:** Відкинуто, оскільки мета проєкту — фундаментальне опанування чистої архітектури, явного керування залежностями (`AppContext`), пулу HikariCP та транзакційного JDBC без магії фреймворків.
+- **Web-інтерфейс (JSP / Servlets) замість Telegram-бота:** Відкинуто через застарілість JSP і вищу практичну цінність асинхронного бота для формату новинного хабу.
+- **Зберігання проміжних кроків FSM у PostgreSQL замість `ConcurrentHashMap`:** Відкинуто, щоб уникнути зайвого навантаження на БД від короткоживучих проміжних чернеток.
