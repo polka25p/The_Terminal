@@ -42,7 +42,10 @@ public class PostDaoJdbcTest {
                 null,
                 TEST_AUTHOR_TELEGRAM_ID,
                 "post_test_author",
+                null,
                 Role.USER,
+                null,
+                null,
                 Instant.now().truncatedTo(ChronoUnit.MICROS)
         ));
         testAuthorId = author.id();
@@ -81,6 +84,7 @@ public class PostDaoJdbcTest {
                 "https://openjdk.org/projects/jdk/21/",
                 PostStatus.PENDING,
                 null,
+                null,
                 createdAt,
                 null
         );
@@ -94,6 +98,7 @@ public class PostDaoJdbcTest {
         assertEquals("Virtual threads and pattern matching are now production ready.", saved.content());
         assertEquals("https://openjdk.org/projects/jdk/21/", saved.sourceUrl());
         assertEquals(PostStatus.PENDING, saved.status());
+        assertNull(saved.rejectionReason());
         assertNull(saved.telegramMessageId());
         assertEquals(createdAt, saved.createdAt());
         assertNull(saved.publishedAt());
@@ -112,6 +117,7 @@ public class PostDaoJdbcTest {
                 PostCategory.TIL,
                 "HikariCP try-with-resources",
                 "Always close JDBC connections via try-with-resources to avoid pool exhaustion.",
+                null,
                 null,
                 null,
                 null,
@@ -142,18 +148,17 @@ public class PostDaoJdbcTest {
         Instant olderTime = Instant.now().minusSeconds(120).truncatedTo(ChronoUnit.MICROS);
         Instant newerTime = Instant.now().minusSeconds(60).truncatedTo(ChronoUnit.MICROS);
 
-        // Insert newer post first to verify sorting by created_at rather than ID
         PostRecord newerPending = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.NEWS, "Newer Pending", "Content 2", null,
-                PostStatus.PENDING, null, newerTime, null
+                PostStatus.PENDING, null, null, newerTime, null
         ));
         PostRecord olderPending = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.DISCUSS, "Older Pending", "Content 1", null,
-                PostStatus.PENDING, null, olderTime, null
+                PostStatus.PENDING, null, null, olderTime, null
         ));
         PostRecord rejectedPost = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.TIL, "Rejected Post", "Content 3", null,
-                PostStatus.REJECTED, null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
+                PostStatus.REJECTED, "Duplicate", null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
         ));
 
         List<PostRecord> pendingByAuthor = postDao.findByStatus(PostStatus.PENDING).stream()
@@ -177,7 +182,7 @@ public class PostDaoJdbcTest {
     void shouldApproveAndPublishPendingPostOnce() {
         PostRecord pending = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.NEWS, "PostgreSQL 17", "Performance improvements.",
-                "https://www.postgresql.org", PostStatus.PENDING, null,
+                "https://www.postgresql.org", PostStatus.PENDING, null, null,
                 Instant.now().truncatedTo(ChronoUnit.MICROS), null
         ));
 
@@ -202,7 +207,7 @@ public class PostDaoJdbcTest {
     void shouldNotApproveRejectedOrNonExistentPost() {
         PostRecord rejected = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.DISCUSS, "Rejected Topic", "Body", null,
-                PostStatus.REJECTED, null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
+                PostStatus.REJECTED, "Off-topic", null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
         ));
 
         assertFalse(postDao.approveAndPublish(rejected.id(), 55555L));
@@ -219,7 +224,7 @@ public class PostDaoJdbcTest {
     void shouldUpdateStatus() {
         PostRecord saved = postDao.save(new PostRecord(
                 null, testAuthorId, PostCategory.TIL, "JDBC Transactions", "Use setAutoCommit(false).",
-                null, PostStatus.PENDING, null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
+                null, PostStatus.PENDING, null, null, Instant.now().truncatedTo(ChronoUnit.MICROS), null
         ));
 
         boolean updated = postDao.updateStatus(saved.id(), PostStatus.REJECTED);
@@ -242,6 +247,7 @@ public class PostDaoJdbcTest {
                 "Invalid foreign key test",
                 null,
                 PostStatus.PENDING,
+                null,
                 null,
                 Instant.now().truncatedTo(ChronoUnit.MICROS),
                 null

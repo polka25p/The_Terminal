@@ -11,6 +11,7 @@ import ua.terminal.model.enums.Role;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,10 +30,12 @@ public class UserDaoJdbcTest {
     }
 
     @Test
-    @DisplayName("RED: Should save a user and retrieve them by Telegram ID identically")
+    @DisplayName("Should save a user and retrieve them by Telegram ID identically")
     void shouldSaveAndFindUserByTelegramId() {
         long telegramId = 111222333L;
-        UserRecord newUser = new UserRecord(null, telegramId, "test_developer", Role.USER, Instant.now());
+        UserRecord newUser = new UserRecord(
+                null, telegramId, "test_developer", null, Role.USER, null, null, Instant.now()
+        );
 
         UserRecord saved = userDao.save(newUser);
 
@@ -41,7 +44,6 @@ public class UserDaoJdbcTest {
         assertEquals("test_developer", saved.username());
         assertEquals(Role.USER, saved.role());
 
-        // Verify retrieval matches saved entity exactly (SDD / TDD requirement)
         Optional<UserRecord> foundOpt = userDao.findByTelegramId(telegramId);
         assertTrue(foundOpt.isPresent());
         UserRecord found = foundOpt.get();
@@ -52,7 +54,23 @@ public class UserDaoJdbcTest {
     }
 
     @Test
-    @DisplayName("RED: Should return empty Optional when user does not exist")
+    @DisplayName("Should ban, list currently banned, and unban a user")
+    void shouldBanAndUnbanUser() {
+        long telegramId = 444555666L;
+        UserRecord saved = userDao.save(new UserRecord(
+                null, telegramId, "banned_dev", null, Role.USER, null, null, Instant.now()
+        ));
+
+        Instant bannedUntil = Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MICROS);
+        assertTrue(userDao.banUser(saved.id(), bannedUntil, "Spam"));
+        assertTrue(userDao.findCurrentlyBanned().stream().anyMatch(u -> u.id().equals(saved.id())));
+
+        assertTrue(userDao.unbanUser(saved.id()));
+        assertTrue(userDao.findCurrentlyBanned().stream().noneMatch(u -> u.id().equals(saved.id())));
+    }
+
+    @Test
+    @DisplayName("Should return empty Optional when user does not exist")
     void shouldReturnEmptyWhenUserNotFound() {
         Optional<UserRecord> result = userDao.findByTelegramId(99999999999L);
         assertTrue(result.isEmpty());
