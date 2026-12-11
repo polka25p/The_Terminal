@@ -137,6 +137,14 @@ public class UpdateRouter {
                 }
                 return;
             }
+
+            case KeyboardFactory.BTN_ADMIN_BANNED -> {
+                if (userService.isAdmin(telegramId)) {
+                    adminCallbackHandler.showBannedUsers(telegramId);
+                }
+                return;
+            }
+
             default -> {
             }
         }
@@ -201,6 +209,7 @@ public class UpdateRouter {
                 sender.answerCallback(ctx.callbackId(), "", false);
                 sender.editHtmlMessage(ctx.chatId(), ctx.messageId(), "📟 Повернулись у головне меню. Оберіть дію на панелі знизу.", null);
             }
+            case UNBAN_USER -> adminCallbackHandler.handleUnban(ctx, data.targetId());
         }
     }
 

@@ -15,12 +15,15 @@ import ua.terminal.service.ReactionService;
 import ua.terminal.service.UserService;
 
 import java.time.Duration;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Handles administrator moderation workflows: displaying the pending queue, approving and publishing posts
- * to the channel, rejecting submissions with optional reasons, and issuing 24-hour author bans.
+ * to the channel, rejecting submissions with optional reasons, issuing 24-hour author bans,
+ * and viewing or revoking active user bans.
  */
 public class AdminCallbackHandler {
     private final MessageSender sender;
@@ -29,6 +32,8 @@ public class AdminCallbackHandler {
     private final UserService userService;
     private final ReactionService reactionService;
     private final String channelUsername;
+    private static final DateTimeFormatter BAN_TIME_FMT =
+            DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(ZoneId.of("Europe/Kyiv"));
 
     /**
      * Creates a new {@code AdminCallbackHandler} with the required messaging, service, and channel dependencies.
@@ -216,6 +221,68 @@ public class AdminCallbackHandler {
                         author.telegramId(),
                         "⛔ Ваш пост відхилено, а доступ до створення публікацій обмежено на 24 години.\nПричина: <i>" + banReason + "</i>"
                 )
+        );
+    }
+
+    /**
+     * Displays all currently banned users to the administrator with an inline unban button for each user.
+     *
+     * @param adminTelegramId the administrator's Telegram ID
+     */
+    public void showBannedUsers(Long adminTelegramId) {
+        List<UserRecord> banned = userService.getCurrentlyBannedUsers();
+        if (banned.isEmpty()) {
+            sender.sendHtmlMessage(adminTelegramId, "✅ Зараз немає заблокованих користувачів.");
+            return;
+        }
+
+        sender.sendHtmlMessage(adminTelegramId, "🚫 <b>Активні блокування:</b> " + banned.size());
+        for (UserRecord u : banned) {
+            String handle = (u.username() != null && !u.username().isBlank())
+                    ? "@" + HtmlEscaper.escape(u.username())
+                    : "без @username";
+            String until = BAN_TIME_FMT.format(u.bannedUntil());
+            String reason = u.banReason() != null ? HtmlEscaper.escape(u.banReason()) : "Не вказано";
+
+            String info = "👤 " + handle + " (<code>" + u.telegramId() + "</code>)\n"
+                    + "🎭 Нік: <code>" + HtmlEscaper.escape(u.effectiveAuthorName()) + "</code>\n"
+                    + "⏳ До: <b>" + until + "</b>\n"
+                    + "💬 Причина: <i>" + reason + "</i>";
+
+            sender.sendHtmlMessage(adminTelegramId, info, KeyboardFactory.unbanKeyboard(u.id()));
+        }
+    }
+
+    /**
+     * Unbans the specified user, updates the administrator's message, and notifies the unbanned user.
+     *
+     * @param ctx    originating callback context
+     * @param userId the internal database ID of the user to unban
+     */
+    public void handleUnban(CallbackContext ctx, Long userId) {
+        UserRecord target = userService.findById(userId).orElse(null);
+        if (target == null) {
+            sender.answerCallback(ctx.callbackId(), "Користувача не знайдено", true);
+            return;
+        }
+
+        boolean unbanned = userService.unbanUser(userId);
+        if (!unbanned) {
+            sender.answerCallback(ctx.callbackId(), "Не вдалося розблокувати", true);
+            return;
+        }
+
+        sender.answerCallback(ctx.callbackId(), "✅ Користувача розблоковано", false);
+        sender.editHtmlMessage(
+                ctx.chatId(),
+                ctx.messageId(),
+                "✅ <b>Користувача " + HtmlEscaper.escape(target.effectiveAuthorName()) + " розблоковано.</b>",
+                null
+        );
+
+        sender.sendHtmlMessage(
+                target.telegramId(),
+                "🎉 <b>Ваш акаунт розблоковано адміністратором!</b>\nВи знову можете пропонувати пости в канал."
         );
     }
 }

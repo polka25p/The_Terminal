@@ -8,6 +8,8 @@ import ua.terminal.model.enums.Role;
 import javax.sql.DataSource;
 import java.sql.*;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -34,6 +36,16 @@ public class UserDaoJdbc implements UserDao {
 
     private static final String BAN_USER_SQL =
             "UPDATE users SET banned_until = ?, ban_reason = ? WHERE id = ?";
+
+    private static final String FIND_BANNED_SQL = """
+        SELECT id, telegram_id, username, display_name, role, banned_until, ban_reason, created_at
+        FROM users
+        WHERE banned_until IS NOT NULL AND banned_until > NOW()
+        ORDER BY banned_until ASC
+        """;
+
+    private static final String UNBAN_USER_SQL =
+            "UPDATE users SET banned_until = NULL, ban_reason = NULL WHERE id = ?";
 
     private final DataSource dataSource;
 
@@ -171,6 +183,46 @@ public class UserDaoJdbc implements UserDao {
             return stmt.executeUpdate() == 1;
         } catch (SQLException e) {
             throw new RuntimeException("Error banning user id=" + userId, e);
+        }
+    }
+
+    /**
+     * Queries all users with a non-null {@code banned_until} timestamp in the future,
+     * ordered by ascending expiration time.
+     *
+     * @return a list of currently banned {@link UserRecord} entities
+     * @throws RuntimeException if a database access error occurs
+     */
+    @Override
+    public List<UserRecord> findCurrentlyBanned() {
+        List<UserRecord> result = new ArrayList<>();
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(FIND_BANNED_SQL);
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                result.add(mapRow(rs));
+            }
+            return result;
+        } catch (SQLException e) {
+            throw new RuntimeException("Error fetching banned users", e);
+        }
+    }
+
+    /**
+     * Resets {@code banned_until} and {@code ban_reason} to {@code NULL} for the specified user.
+     *
+     * @param userId the internal database user identifier
+     * @return {@code true} if a matching user record was updated, {@code false} otherwise
+     * @throws RuntimeException if a database access error occurs
+     */
+    @Override
+    public boolean unbanUser(Long userId) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(UNBAN_USER_SQL)) {
+            stmt.setLong(1, userId);
+            return stmt.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new RuntimeException("Error unbanning userId=" + userId, e);
         }
     }
 

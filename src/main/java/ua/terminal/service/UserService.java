@@ -7,6 +7,7 @@ import ua.terminal.model.enums.Role;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -137,5 +138,24 @@ public class UserService {
      */
     private boolean isConfiguredAdmin(Long telegramId) {
         return configuredAdminId != null && configuredAdminId != 0L && configuredAdminId.equals(telegramId);
+    }
+
+    /**
+     * Returns all users who currently have an active temporary ban.
+     *
+     * @return list of currently banned {@link UserRecord} instances
+     */
+    public List<UserRecord> getCurrentlyBannedUsers() {
+        return userDao.findCurrentlyBanned();
+    }
+
+    /**
+     * Removes an active ban from the specified user.
+     *
+     * @param userId the internal database user ID
+     * @return {@code true} if the user was unbanned, {@code false} otherwise
+     */
+    public boolean unbanUser(Long userId) {
+        return userDao.unbanUser(userId);
     }
 }

@@ -26,6 +26,7 @@ public final class KeyboardFactory {
     public static final String BTN_CHANGE_NICK = "🎭 Змінити нікнейм";
     public static final String BTN_ADMIN_QUEUE = "🛠 Черга модерації";
     public static final String BTN_ADMIN_STATS = "📈 Аналітика каналу";
+    public static final String BTN_ADMIN_BANNED = "🔓 Заблоковані";
 
     private KeyboardFactory() {
     }
@@ -50,10 +51,14 @@ public final class KeyboardFactory {
         rows.add(row2);
 
         if (isAdmin) {
-            KeyboardRow adminRow = new KeyboardRow();
-            adminRow.add(BTN_ADMIN_QUEUE);
-            adminRow.add(BTN_ADMIN_STATS);
-            rows.add(adminRow);
+            KeyboardRow adminRow1 = new KeyboardRow();
+            adminRow1.add(BTN_ADMIN_QUEUE);
+            adminRow1.add(BTN_ADMIN_STATS);
+            rows.add(adminRow1);
+
+            KeyboardRow adminRow2 = new KeyboardRow();
+            adminRow2.add(BTN_ADMIN_BANNED);
+            rows.add(adminRow2);
         }
 
         return ReplyKeyboardMarkup.builder()
@@ -254,5 +259,17 @@ public final class KeyboardFactory {
                 .text(text)
                 .callbackData(callbackData)
                 .build();
+    }
+
+    /**
+     * Builds an inline keyboard with a single button to unban the specified user.
+     *
+     * @param userId the internal database ID of the banned user
+     * @return the unban {@link InlineKeyboardMarkup}
+     */
+    public static InlineKeyboardMarkup unbanKeyboard(Long userId) {
+        return new InlineKeyboardMarkup(List.of(
+                List.of(button("🔓 Розблокувати", CallbackData.unban(userId)))
+        ));
     }
 }

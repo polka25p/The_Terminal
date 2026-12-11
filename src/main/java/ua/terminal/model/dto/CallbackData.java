@@ -37,6 +37,8 @@ public record CallbackData(
         REJECT_BACK(true),
         /** Closes the current inline view and returns to the main menu prompt. */
         CLOSE_VIEW(false),
+        /** Removes an active ban from a user by their internal database ID. */
+        UNBAN_USER(true),
         BAN_USER_24H(true);
 
         private final boolean adminOnly;
@@ -127,6 +129,9 @@ public record CallbackData(
         if (rawData.startsWith("ban24_")) {
             return Optional.of(new CallbackData(Action.BAN_USER_24H, Long.parseLong(rawData.substring(6)), null));
         }
+        if (rawData.startsWith("unban_")) {
+            return Optional.of(new CallbackData(Action.UNBAN_USER, Long.parseLong(rawData.substring(6)), null));
+        }
         return Optional.empty();
     }
 
@@ -159,4 +164,7 @@ public record CallbackData(
 
     /** Builds a callback payload for banning a post's author for 24 hours. */
     public static String ban24h(Long postId) { return "ban24_" + postId; }
+
+    /** Builds a callback payload for unbanning a user by their internal database ID. */
+    public static String unban(Long userId) { return "unban_" + userId; }
 }

@@ -3,6 +3,7 @@ package ua.terminal.dao;
 import ua.terminal.model.entity.UserRecord;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -52,4 +53,19 @@ public interface UserDao {
      * @return {@code true} if a matching user record was updated, {@code false} otherwise
      */
     boolean banUser(Long userId, Instant bannedUntil, String banReason);
+
+    /**
+     * Retrieves all users whose temporary ban is currently active, ordered by soonest expiration.
+     *
+     * @return a list of currently banned {@link UserRecord} entities
+     */
+    List<UserRecord> findCurrentlyBanned();
+
+    /**
+     * Clears the active ban timestamp and reason for the specified user.
+     *
+     * @param userId the internal database user identifier
+     * @return {@code true} if a matching user record was updated, {@code false} otherwise
+     */
+    boolean unbanUser(Long userId);
 }
