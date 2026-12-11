@@ -100,5 +100,6 @@ public final class AppContext {
         @Override public void editHtmlMessage(Long chatId, Integer messageId, String htmlText, InlineKeyboardMarkup keyboard) { target.editHtmlMessage(chatId, messageId, htmlText, keyboard); }
         @Override public void editMessageReplyMarkup(String chatIdOrUsername, Integer messageId, InlineKeyboardMarkup keyboard) { target.editMessageReplyMarkup(chatIdOrUsername, messageId, keyboard); }
         @Override public void answerCallback(String callbackQueryId, String text, boolean showAlert) { target.answerCallback(callbackQueryId, text, showAlert); }
+        @Override public void deleteMessage(Long chatId, Integer messageId) { target.deleteMessage(chatId, messageId); }
     }
 }

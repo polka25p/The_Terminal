@@ -1,5 +1,6 @@
 package ua.terminal.bot.handler;
 
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboard;
 import ua.terminal.bot.view.HtmlEscaper;
 import ua.terminal.bot.view.KeyboardFactory;
 import ua.terminal.bot.MessageSender;
@@ -60,7 +61,7 @@ public class PostWizardHandler {
 
         sessionManager.saveDraft(userId, PostDraft.empty(userId));
         sessionManager.setState(userId, UserState.AWAITING_CATEGORY);
-        sender.sendHtmlMessage(
+        sendStepPrompt(
                 userId,
                 "📝 <b>Крок 1/4:</b> Оберіть рубрику публікації:",
                 KeyboardFactory.categorySelection()
@@ -115,12 +116,12 @@ public class PostWizardHandler {
         switch (state) {
             case AWAITING_TITLE -> {
                 if (trimmed.isEmpty() || trimmed.length() > MAX_TITLE_LENGTH) {
-                    sender.sendHtmlMessage(userId, "⚠️ Заголовок має бути від 1 до " + MAX_TITLE_LENGTH + " символів.");
+                    sendStepPrompt(userId, "⚠️ Заголовок має бути від 1 до " + MAX_TITLE_LENGTH + " символів.", KeyboardFactory.stepBackAndCancel());
                     return;
                 }
                 sessionManager.saveDraft(userId, draft.withTitle(trimmed));
                 sessionManager.setState(userId, UserState.AWAITING_CONTENT);
-                sender.sendHtmlMessage(
+                sendStepPrompt(
                         userId,
                         "📄 <b>Крок 3/4:</b> Введіть основний текст поста (до " + MAX_CONTENT_LENGTH + " символів):",
                         KeyboardFactory.stepBackAndCancel()
@@ -128,12 +129,12 @@ public class PostWizardHandler {
             }
             case AWAITING_CONTENT -> {
                 if (trimmed.isEmpty() || trimmed.length() > MAX_CONTENT_LENGTH) {
-                    sender.sendHtmlMessage(userId, "⚠️ Текст має бути від 1 до " + MAX_CONTENT_LENGTH + " символів.");
+                    sendStepPrompt(userId, "⚠️ Текст має бути від 1 до " + MAX_CONTENT_LENGTH + " символів.", KeyboardFactory.stepBackAndCancel());
                     return;
                 }
                 sessionManager.saveDraft(userId, draft.withContent(trimmed));
                 sessionManager.setState(userId, UserState.AWAITING_SOURCE_URL);
-                sender.sendHtmlMessage(
+                sendStepPrompt(
                         userId,
                         "🔗 <b>Крок 4/4:</b> Надішліть посилання на першоджерело (<code>https://...</code>) або натисніть «Пропустити»:",
                         KeyboardFactory.sourceUrlStep()
@@ -141,7 +142,7 @@ public class PostWizardHandler {
             }
             case AWAITING_SOURCE_URL -> {
                 if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-                    sender.sendHtmlMessage(userId, "⚠️ Посилання має починатися з <code>http://</code> або <code>https://</code>, або натисніть «Пропустити».");
+                    sendStepPrompt(userId, "⚠️ Посилання має починатися з <code>http://</code> або <code>https://</code>, або натисніть «Пропустити».", KeyboardFactory.sourceUrlStep());
                     return;
                 }
                 PostDraft updated = draft.withSourceUrl(trimmed);
@@ -286,6 +287,15 @@ public class PostWizardHandler {
     private void showPreview(UserRecord user, PostDraft draft) {
         sessionManager.setState(user.telegramId(), UserState.AWAITING_CONFIRMATION);
         String preview = PostMessageFormatter.formatDraftPreview(draft, user.effectiveAuthorName());
-        sender.sendHtmlMessage(user.telegramId(), preview, KeyboardFactory.draftConfirmation());
+        sendStepPrompt(user.telegramId(), preview, KeyboardFactory.draftConfirmation());
+    }
+
+    private void sendStepPrompt(Long userId, String htmlText, ReplyKeyboard keyboard) {
+        Integer prevId = sessionManager.getLastPromptMessageId(userId);
+        if (prevId != null) {
+            sender.deleteMessage(userId, prevId);
+        }
+        Long sentId = sender.sendHtmlMessage(userId, htmlText, keyboard);
+        sessionManager.setLastPromptMessageId(userId, sentId != null ? sentId.intValue() : null);
     }
 }

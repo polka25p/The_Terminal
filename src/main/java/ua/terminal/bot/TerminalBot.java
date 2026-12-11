@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -135,6 +136,23 @@ public class TerminalBot extends TelegramLongPollingBot implements MessageSender
             execute(answer);
         } catch (TelegramApiException e) {
             log.warn("Failed to answer callbackQueryId={}: {}", callbackQueryId, e.getMessage());
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public void deleteMessage(Long chatId, Integer messageId) {
+        if (chatId == null || messageId == null) {
+            return;
+        }
+        DeleteMessage delete = DeleteMessage.builder()
+                .chatId(String.valueOf(chatId))
+                .messageId(messageId)
+                .build();
+        try {
+            execute(delete);
+        } catch (TelegramApiException e) {
+            log.debug("Could not delete message id={} in chatId={}: {}", messageId, chatId, e.getMessage());
         }
     }
 }

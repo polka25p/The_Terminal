@@ -65,4 +65,12 @@ public interface MessageSender {
      * @param showAlert       {@code true} to show a modal alert dialog, {@code false} for a brief toast
      */
     void answerCallback(String callbackQueryId, String text, boolean showAlert);
+
+    /**
+     * Deletes an existing message from the specified Telegram chat.
+     *
+     * @param chatId    the numeric Telegram chat ID containing the message
+     * @param messageId the ID of the message to delete
+     */
+    void deleteMessage(Long chatId, Integer messageId);
 }

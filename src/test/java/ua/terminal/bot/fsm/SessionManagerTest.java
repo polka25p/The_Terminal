@@ -30,18 +30,24 @@ class SessionManagerTest {
         PostDraft draft = PostDraft.empty(userId).withCategory(PostCategory.NEWS);
         sessionManager.setState(userId, UserState.AWAITING_TITLE);
         sessionManager.saveDraft(userId, draft);
+        sessionManager.setLastPromptMessageId(userId, 555);
 
         assertEquals(UserState.AWAITING_TITLE, sessionManager.getState(userId));
         assertEquals(draft, sessionManager.getDraft(userId));
+        assertEquals(555, sessionManager.getLastPromptMessageId(userId));
 
         sessionManager.setState(userId, null);
+        sessionManager.setLastPromptMessageId(userId, null);
         assertEquals(UserState.IDLE, sessionManager.getState(userId));
+        assertNull(sessionManager.getLastPromptMessageId(userId));
 
         sessionManager.setState(userId, UserState.AWAITING_CONTENT);
+        sessionManager.setLastPromptMessageId(userId, 777);
         sessionManager.resetSession(userId);
 
         assertEquals(UserState.IDLE, sessionManager.getState(userId));
         assertNull(sessionManager.getDraft(userId));
+        assertNull(sessionManager.getLastPromptMessageId(userId));
     }
 
     @Test

@@ -21,6 +21,7 @@ public class SessionManager {
     private final Map<Long, UserState> states = new ConcurrentHashMap<>();
     private final Map<Long, PostDraft> drafts = new ConcurrentHashMap<>();
     private final Map<Long, Deque<Instant>> submissionTimestamps = new ConcurrentHashMap<>();
+    private final Map<Long, Integer> lastPromptMessageIds = new ConcurrentHashMap<>();
 
     /**
      * Returns the current FSM state for the specified user.
@@ -67,13 +68,38 @@ public class SessionManager {
     }
 
     /**
-     * Clears both the stored FSM state and any active post draft for the specified user.
+     * Retrieves the Telegram message ID of the last wizard prompt sent to the specified user.
+     *
+     * @param userId the unique Telegram user ID
+     * @return the stored prompt message ID, or {@code null} if none is tracked
+     */
+    public Integer getLastPromptMessageId(Long userId) {
+        return lastPromptMessageIds.get(userId);
+    }
+
+    /**
+     * Stores or clears the Telegram message ID of the last wizard prompt sent to the specified user.
+     *
+     * @param userId    the unique Telegram user ID
+     * @param messageId the prompt message ID to remember, or {@code null} to clear it
+     */
+    public void setLastPromptMessageId(Long userId, Integer messageId) {
+        if (messageId == null) {
+            lastPromptMessageIds.remove(userId);
+        } else {
+            lastPromptMessageIds.put(userId, messageId);
+        }
+    }
+
+    /**
+     * Clears the stored FSM state, active post draft, and tracked prompt message ID for the specified user.
      *
      * @param userId the unique Telegram user ID
      */
     public void resetSession(Long userId) {
         states.remove(userId);
         drafts.remove(userId);
+        lastPromptMessageIds.remove(userId);
     }
 
     /**
