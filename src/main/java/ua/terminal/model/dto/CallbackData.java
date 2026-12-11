@@ -35,6 +35,8 @@ public record CallbackData(
         REJECT_MENU(true),
         REJECT_CONFIRM(true),
         REJECT_BACK(true),
+        /** Closes the current inline view and returns to the main menu prompt. */
+        CLOSE_VIEW(false),
         BAN_USER_24H(true);
 
         private final boolean adminOnly;
@@ -73,6 +75,7 @@ public record CallbackData(
                 case "post_back" -> Optional.of(new CallbackData(Action.BACK_STEP, null, null));
                 case "post_confirm" -> Optional.of(new CallbackData(Action.CONFIRM_POST, null, null));
                 case "post_cancel" -> Optional.of(new CallbackData(Action.CANCEL_POST, null, null));
+                case "close_view" -> Optional.of(new CallbackData(Action.CLOSE_VIEW, null, null));
                 default -> parsePrefixed(rawData);
             };
         } catch (RuntimeException e) {

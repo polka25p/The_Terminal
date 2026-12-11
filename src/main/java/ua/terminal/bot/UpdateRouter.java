@@ -197,6 +197,10 @@ public class UpdateRouter {
             case REJECT_BACK -> adminCallbackHandler.handleRejectBack(ctx, data.targetId());
             case REJECT_CONFIRM -> adminCallbackHandler.handleRejectConfirm(ctx, data.targetId(), data.argument());
             case BAN_USER_24H -> adminCallbackHandler.handleBan24h(ctx, data.targetId());
+            case CLOSE_VIEW -> {
+                sender.answerCallback(ctx.callbackId(), "", false);
+                sender.editHtmlMessage(ctx.chatId(), ctx.messageId(), "📟 Повернулись у головне меню. Оберіть дію на панелі знизу.", null);
+            }
         }
     }
 

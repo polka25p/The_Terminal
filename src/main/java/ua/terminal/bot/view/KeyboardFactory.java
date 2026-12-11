@@ -148,13 +148,14 @@ public final class KeyboardFactory {
     }
 
     /**
-     * Builds previous/next pagination buttons for a user's post list.
+     * Builds previous/next pagination buttons and a back button for a user's post list.
      *
      * @param page       zero-based current page index
      * @param totalPages total number of available pages
-     * @return the pagination {@link InlineKeyboardMarkup}, or {@code null} if only one page exists
+     * @return the pagination {@link InlineKeyboardMarkup}
      */
     public static InlineKeyboardMarkup myPostsPagination(int page, int totalPages) {
+        List<List<InlineKeyboardButton>> rows = new ArrayList<>();
         List<InlineKeyboardButton> navRow = new ArrayList<>();
         if (page > 0) {
             navRow.add(button("⬅️ Попередні", CallbackData.myPostsPage(page - 1)));
@@ -162,11 +163,16 @@ public final class KeyboardFactory {
         if (page + 1 < totalPages) {
             navRow.add(button("Наступні ➡️", CallbackData.myPostsPage(page + 1)));
         }
-        return navRow.isEmpty() ? null : new InlineKeyboardMarkup(List.of(navRow));
+        if (!navRow.isEmpty()) {
+            rows.add(navRow);
+        }
+        rows.add(List.of(button("⬅️ Назад", "close_view")));
+        return new InlineKeyboardMarkup(rows);
     }
 
     /**
-     * Builds the inline keyboard for switching {@link StatsPeriod} intervals.
+     * Builds the inline keyboard for switching {@link StatsPeriod} intervals
+     * and closing the view to return to the main menu.
      *
      * @param isAdminStats {@code true} for channel-wide admin stats callbacks, {@code false} for personal user stats
      * @return the period selector {@link InlineKeyboardMarkup}
@@ -181,7 +187,8 @@ public final class KeyboardFactory {
                         periodButton(StatsPeriod.THIS_MONTH, isAdminStats),
                         periodButton(StatsPeriod.PREV_MONTH, isAdminStats)
                 ),
-                List.of(periodButton(StatsPeriod.ALL_TIME, isAdminStats))
+                List.of(periodButton(StatsPeriod.ALL_TIME, isAdminStats)),
+                List.of(button("⬅️ Назад", "close_view"))
         );
         return new InlineKeyboardMarkup(rows);
     }
