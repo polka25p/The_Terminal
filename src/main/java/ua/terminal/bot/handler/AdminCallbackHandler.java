@@ -192,7 +192,8 @@ public class AdminCallbackHandler {
     }
 
     /**
-     * Rejects the post for spam/rule violation, bans its author for 24 hours, and notifies both admin and author.
+     * Rejects the post for spam/rule violation, bans its non-admin author for 24 hours,
+     * and notifies both admin and author. Refuses to ban administrators.
      *
      * @param ctx    originating callback context
      * @param postId the unique ID of the offending post
@@ -201,6 +202,12 @@ public class AdminCallbackHandler {
         PostRecord post = postService.getPostById(postId).orElse(null);
         if (post == null) {
             sender.answerCallback(ctx.callbackId(), "Пост не знайдено", true);
+            return;
+        }
+
+        UserRecord author = userService.findById(post.authorId()).orElse(null);
+        if (author != null && userService.isAdmin(author.telegramId())) {
+            sender.answerCallback(ctx.callbackId(), "⛔ Не можна заблокувати адміністратора", true);
             return;
         }
 
@@ -216,12 +223,12 @@ public class AdminCallbackHandler {
                 null
         );
 
-        userService.findById(post.authorId()).ifPresent(author ->
-                sender.sendHtmlMessage(
-                        author.telegramId(),
-                        "⛔ Ваш пост відхилено, а доступ до створення публікацій обмежено на 24 години.\nПричина: <i>" + banReason + "</i>"
-                )
-        );
+        if (author != null) {
+            sender.sendHtmlMessage(
+                    author.telegramId(),
+                    "⛔ Ваш пост відхилено, а доступ до створення публікацій обмежено на 24 години.\nПричина: <i>" + banReason + "</i>"
+            );
+        }
     }
 
     /**

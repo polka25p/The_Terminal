@@ -214,7 +214,7 @@ public class UpdateRouter {
     }
 
     private boolean isBlockedByBan(UserRecord user) {
-        if (!user.isBanned(Instant.now())) {
+        if (userService.isAdmin(user.telegramId()) || !user.isBanned(Instant.now())) {
             return false;
         }
         String until = BAN_FMT.format(user.bannedUntil());
